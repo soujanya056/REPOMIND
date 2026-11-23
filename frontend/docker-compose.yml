@@ -1,0 +1,26 @@
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: repomind-db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: repomind
+      POSTGRES_PASSWORD: repomind_dev_password
+      POSTGRES_DB: repomind
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - repomind_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U repomind -d repomind"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  repomind_data:

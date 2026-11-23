@@ -1,0 +1,3 @@
+"""
+RepoMind Core Configuration Package
+"""
