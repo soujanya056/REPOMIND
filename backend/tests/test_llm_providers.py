@@ -69,7 +69,10 @@ class TestLLMFactory:
 class TestGeminiProvider:
     """Test Gemini provider configuration, mock generation, and error mapping."""
 
-    def test_unconfigured_gemini_raises_error(self):
+    def test_unconfigured_gemini_raises_error(self, monkeypatch):
+        # GeminiProvider falls back to settings.GEMINI_API_KEY when api_key is empty, so simulate a
+        # missing key at the settings level instead of depending on the developer's real backend/.env.
+        monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
         provider = GeminiProvider(api_key="")
         assert not provider.is_configured
         with pytest.raises(LLMConfigurationError) as exc:
@@ -77,12 +80,23 @@ class TestGeminiProvider:
         assert "GEMINI_API_KEY" in str(exc.value)
 
     @pytest.mark.anyio
-    async def test_unconfigured_gemini_health_check(self):
+    async def test_unconfigured_gemini_health_check(self, monkeypatch):
+        monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
         provider = GeminiProvider(api_key="")
         status = await provider.health_check()
         assert not status.configured
         assert not status.is_available
         assert "GEMINI_API_KEY is not configured" in (status.error or "")
+
+    def test_gemini_key_from_settings_is_used_when_no_explicit_key(self, monkeypatch):
+        """Counterpart of the unconfigured tests: the settings fallback still configures the provider."""
+        monkeypatch.setattr(settings, "GEMINI_API_KEY", "settings_key_for_test")
+        assert GeminiProvider().is_configured
+        assert GeminiProvider(api_key="").is_configured  # empty explicit key falls back to settings
+
+    def test_whitespace_only_gemini_key_is_not_configured(self, monkeypatch):
+        monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
+        assert not GeminiProvider(api_key="   ").is_configured
 
     @pytest.mark.anyio
     async def test_mocked_gemini_generation(self):
@@ -146,7 +160,8 @@ class TestGeminiProvider:
 class TestOpenAIProvider:
     """Test OpenAI provider configuration, mock generation, and error mapping."""
 
-    def test_unconfigured_openai_raises_error(self):
+    def test_unconfigured_openai_raises_error(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
         provider = OpenAIProvider(api_key="")
         assert not provider.is_configured
         with pytest.raises(LLMConfigurationError):
