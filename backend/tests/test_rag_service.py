@@ -198,7 +198,8 @@ class TestRAGExecutionWithMockProvider:
 
             # Verify prompt received the actual retrieved code context
             assert mock_provider.last_prompt is not None
-            assert "Retrieved Code Context from Repository:" in mock_provider.last_prompt
+            assert "Repository Context:" in mock_provider.last_prompt
+            assert "### SOURCE CODE CHUNKS" in mock_provider.last_prompt
             assert "[1] File:" in mock_provider.last_prompt
 
             # Verify source citations contain valid fields

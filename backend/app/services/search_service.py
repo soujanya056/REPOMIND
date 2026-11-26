@@ -23,6 +23,41 @@ from app.services.embedding_service import get_embedding_model
 logger = logging.getLogger("repomind.search")
 
 
+def get_embedding_availability(db: Session, repository_id: int) -> Dict[str, Any]:
+    """
+    Report which embedding models exist for a repository relative to the active model.
+
+    Search and RAG both use this single helper so they can never disagree about
+    whether usable embeddings exist (search only reads vectors stored under
+    settings.EMBEDDING_MODEL_NAME).
+    """
+    rows = (
+        db.query(Embedding.model_name)
+        .join(CodeChunk, Embedding.chunk_id == CodeChunk.id)
+        .join(File, CodeChunk.file_id == File.id)
+        .filter(File.repository_id == repository_id)
+        .distinct()
+        .all()
+    )
+    models = sorted({r[0] for r in rows})
+    active = settings.EMBEDDING_MODEL_NAME
+    return {
+        "active_model": active,
+        "available_models": models,
+        "has_any": bool(models),
+        "has_active": active in models,
+    }
+
+
+def describe_embedding_mismatch(availability: Dict[str, Any]) -> str:
+    """Human-readable explanation when embeddings exist only for a non-active model."""
+    return (
+        f"Embeddings exist for model(s) {availability['available_models']} but the backend is configured with "
+        f"EMBEDDING_MODEL_NAME='{availability['active_model']}'. Re-run "
+        "POST /api/repositories/{id}/embed with the active model, or set EMBEDDING_MODEL_NAME to match."
+    )
+
+
 def search_code_chunks(
     db: Session,
     repository_id: int,
@@ -72,17 +107,24 @@ def search_code_chunks(
             detail=f"Repository with ID {repository_id} not found.",
         )
 
-    # 5. Check if repository has any embeddings
-    has_embeddings = (
-        db.query(Embedding.id)
-        .join(CodeChunk, Embedding.chunk_id == CodeChunk.id)
-        .join(File, CodeChunk.file_id == File.id)
-        .filter(File.repository_id == repository_id)
-        .filter(Embedding.model_name == settings.EMBEDDING_MODEL_NAME)
-        .first()
-    )
+    # 5. Check if repository has embeddings for the ACTIVE model
+    availability = get_embedding_availability(db, repository_id)
 
-    if not has_embeddings:
+    if not availability["has_active"]:
+        if availability["has_any"]:
+            message = (
+                f"Repository '{repo.owner}/{repo.name}' has no embeddings for the active model. "
+                + describe_embedding_mismatch(availability)
+            )
+        else:
+            message = (
+                f"Repository '{repo.owner}/{repo.name}' has no vector embeddings. "
+                "Please generate embeddings first via POST /api/repositories/{id}/embed."
+            )
+        logger.warning(
+            "Search repo %d: no usable embeddings (active=%s, available=%s)",
+            repository_id, availability["active_model"], availability["available_models"],
+        )
         return {
             "repository_id": repo.id,
             "repository_name": f"{repo.owner}/{repo.name}",
@@ -91,10 +133,7 @@ def search_code_chunks(
             "threshold": active_threshold,
             "results": [],
             "total_results": 0,
-            "message": (
-                f"Repository '{repo.owner}/{repo.name}' has no vector embeddings. "
-                "Please generate embeddings first via POST /api/repositories/{id}/embed."
-            ),
+            "message": message,
         }
 
     # 6. Generate 384-dimensional query embedding
@@ -157,6 +196,12 @@ def search_code_chunks(
         raw_dist = float(r.distance) if r.distance is not None else 1.0
         similarity = round(max(0.0, min(1.0, 1.0 - raw_dist)), 4)
         candidate_scores.append(f"{r.symbol_name or 'top-level'}:{similarity}")
+        logger.debug(
+            "Search candidate repo=%d chunk_id=%s file=%s symbol=%s lines=%s-%s similarity=%.4f threshold=%.2f -> %s",
+            repository_id, r.chunk_id, r.file_path, r.symbol_name or "top-level",
+            r.start_line, r.end_line, similarity, active_threshold,
+            "ACCEPT" if similarity >= active_threshold else "reject",
+        )
 
         if similarity >= active_threshold:
             results.append(

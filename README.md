@@ -386,6 +386,22 @@ OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=llama3
 ```
 
+#### RAG retrieval settings, evidence labelling and debugging
+
+- Thresholds live in `backend/app/core/config.py`; `backend/.env.example` mirrors those defaults
+  (`RAG_SIMILARITY_THRESHOLD=0.10`, `RAG_BROAD_QUERY_THRESHOLD=0.04`, `RAG_FALLBACK_MIN_SIMILARITY=0.05`).
+  If you copied an older `.env.example` (it used `0.20`), update your `backend/.env`. The effective values are
+  logged at startup.
+- Search and the RAG assistant only use embeddings stored under `EMBEDDING_MODEL_NAME`. If a repository was embedded
+  with a different model name, the assistant says so instead of reporting "no matching chunks".
+- For broad questions (overview, architecture, tech stack, how to run) the context is labelled as: source code
+  chunks `[n]` (verified code), README (fetched from GitHub at query time; set `RAG_README_FETCH_ENABLED=false` to
+  disable) and repository metadata / file structure (names only). Specific questions still require retrieved code
+  chunks, otherwise the assistant answers with the insufficient-evidence message without calling the LLM.
+- Earlier refusals and error messages are removed from the conversation history sent to the LLM.
+- Set `LOG_LEVEL=DEBUG` to log every retrieved chunk (id, file, symbol, lines, similarity). Prompts, chunk contents
+  and API keys are never logged.
+
 ---
 
 ### RAG API Endpoints

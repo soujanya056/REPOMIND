@@ -1,5 +1,6 @@
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Base backend directory: C:\Users\SOUJANYA\RepoMind\backend
@@ -12,6 +13,8 @@ class Settings(BaseSettings):
     DESCRIPTION: str = "AI-powered GitHub Repository Intelligence Platform"
     API_V1_STR: str = "/api"
     ENVIRONMENT: str = "development"
+    # Log level for the "repomind.*" loggers. Use DEBUG to see per-chunk retrieval scores.
+    LOG_LEVEL: str = "INFO"
 
     # CORS settings
     BACKEND_CORS_ORIGINS: List[str] = ["http://localhost:3000"]
@@ -39,6 +42,11 @@ class Settings(BaseSettings):
     # Google Gemini settings
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-2.5-flash"
+    # Optional thinking-token budget for Gemini 2.5 models (0 disables thinking on Flash).
+    # None leaves the SDK/model default. Thinking tokens may count toward LLM_MAX_OUTPUT_TOKENS.
+    GEMINI_THINKING_BUDGET: Optional[int] = None
+    GEMINI_TIMEOUT_SECONDS: int = 60
+    GEMINI_MAX_RETRIES: int = 2  # retries for transient 429/5xx errors (0 disables)
 
     # OpenAI settings
     OPENAI_API_KEY: Optional[str] = None
@@ -58,6 +66,15 @@ class Settings(BaseSettings):
     RAG_MAX_TOP_K: int = 10
     RAG_SIMILARITY_THRESHOLD: float = 0.10
     RAG_BROAD_QUERY_THRESHOLD: float = 0.04
+    # Fallback for specific questions: if nothing passes RAG_SIMILARITY_THRESHOLD, accept
+    # candidates at or above this similarity only when the best candidate reaches it.
+    RAG_FALLBACK_MIN_SIMILARITY: float = 0.05
+    # Broad-question context (README + repository metadata)
+    RAG_README_FETCH_ENABLED: bool = True
+    RAG_README_TIMEOUT_SECONDS: float = 5.0
+    RAG_README_MAX_CHARS: int = 6000
+    # Conversation history forwarded to the LLM (after refusals/errors are removed)
+    RAG_HISTORY_MAX_MESSAGES: int = 6
 
     model_config = SettingsConfigDict(
         env_file=(str(BACKEND_DIR / ".env"), ".env"),
@@ -65,6 +82,42 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore"
     )
+
+    @model_validator(mode="after")
+    def _validate_thresholds(self) -> "Settings":
+        for name in (
+            "SEARCH_SIMILARITY_THRESHOLD",
+            "RAG_SIMILARITY_THRESHOLD",
+            "RAG_BROAD_QUERY_THRESHOLD",
+            "RAG_FALLBACK_MIN_SIMILARITY",
+        ):
+            value = getattr(self, name)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} must be between 0.0 and 1.0 (got {value})")
+        if self.RAG_DEFAULT_TOP_K > self.RAG_MAX_TOP_K:
+            raise ValueError(
+                f"RAG_DEFAULT_TOP_K ({self.RAG_DEFAULT_TOP_K}) must not exceed "
+                f"RAG_MAX_TOP_K ({self.RAG_MAX_TOP_K})"
+            )
+        return self
+
+    def describe_retrieval_config(self) -> Dict[str, Any]:
+        """Effective retrieval/LLM settings for startup logging. Never includes secrets."""
+        return {
+            "embedding_model": self.EMBEDDING_MODEL_NAME,
+            "embedding_dimension": self.EMBEDDING_DIMENSION,
+            "search_threshold": self.SEARCH_SIMILARITY_THRESHOLD,
+            "rag_threshold": self.RAG_SIMILARITY_THRESHOLD,
+            "rag_broad_threshold": self.RAG_BROAD_QUERY_THRESHOLD,
+            "rag_fallback_min_similarity": self.RAG_FALLBACK_MIN_SIMILARITY,
+            "rag_top_k_default": self.RAG_DEFAULT_TOP_K,
+            "rag_top_k_max": self.RAG_MAX_TOP_K,
+            "llm_provider": self.LLM_PROVIDER,
+            "gemini_model": self.GEMINI_MODEL,
+            "gemini_configured": bool(self.GEMINI_API_KEY and self.GEMINI_API_KEY.strip()),
+            "llm_max_output_tokens": self.LLM_MAX_OUTPUT_TOKENS,
+            "gemini_thinking_budget": self.GEMINI_THINKING_BUDGET,
+        }
 
     def get_database_url(self) -> str:
         if self.DATABASE_URL:

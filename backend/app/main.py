@@ -10,6 +10,8 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("repomind")
+# Child loggers (repomind.rag, repomind.search, repomind.llm.gemini, ...) inherit this level.
+logger.setLevel(getattr(logging, str(settings.LOG_LEVEL).upper(), logging.INFO))
 
 
 @asynccontextmanager
@@ -19,6 +21,14 @@ async def lifespan(app: FastAPI):
     Warms up the SentenceTransformer embedding model at startup so user
     queries do not suffer from cold-start PyTorch model loading latency.
     """
+    effective = settings.describe_retrieval_config()
+    logger.info("Effective retrieval/LLM configuration: %s", effective)
+    if effective["rag_broad_threshold"] > effective["rag_threshold"]:
+        logger.warning(
+            "RAG_BROAD_QUERY_THRESHOLD (%.2f) is higher than RAG_SIMILARITY_THRESHOLD (%.2f); "
+            "broad questions will be stricter than specific ones.",
+            effective["rag_broad_threshold"], effective["rag_threshold"],
+        )
     try:
         from app.services.embedding_service import get_embedding_model
         logger.info("Warming up SentenceTransformer embedding model (%s)...", settings.EMBEDDING_MODEL_NAME)

@@ -14,6 +14,7 @@ Features:
 - Safe re-generation on model change.
 """
 
+import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,6 +29,8 @@ from app.models.code_chunk import CodeChunk
 from app.models.embedding import Embedding
 from app.models.file import File
 from app.models.repository import Repository
+
+logger = logging.getLogger("repomind.embedding")
 
 # ---------------------------------------------------------------------------
 # Truncation & Formatting Constants
@@ -146,6 +149,13 @@ def generate_repository_embeddings(
 
     # 3. Model validation & loading
     target_model_name = (model_name or settings.EMBEDDING_MODEL_NAME).strip()
+    if target_model_name != settings.EMBEDDING_MODEL_NAME:
+        logger.warning(
+            "Embedding repository %d with model '%s' but the active EMBEDDING_MODEL_NAME is '%s'. "
+            "Semantic search and the RAG assistant only read embeddings for the active model, "
+            "so these vectors will NOT be used until the settings match.",
+            repository_id, target_model_name, settings.EMBEDDING_MODEL_NAME,
+        )
     model = get_embedding_model(target_model_name)
 
     dim = model.get_sentence_embedding_dimension()
