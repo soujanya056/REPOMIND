@@ -1,0 +1,667 @@
+{
+  "version": 1,
+  "description": "Retrieval evaluation set for RepoMind. Each target is satisfied when a retrieved chunk is in the given file (repository-relative path) and, if symbols are listed, its symbol matches ANY listed symbol. All files/symbols exist at both main (abb777f) and fix/phase-7-rag.",
+  "repository": "soujanya056/REPOMIND",
+  "questions": [
+    {
+      "id": "Q01",
+      "category": "identifier",
+      "question": "Where is search_code_chunks defined and what does it return?",
+      "targets": [
+        {
+          "file": "backend/app/services/search_service.py",
+          "symbols": [
+            "search_code_chunks"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q02",
+      "category": "identifier",
+      "question": "Show me the format_chunk_for_embedding function.",
+      "targets": [
+        {
+          "file": "backend/app/services/embedding_service.py",
+          "symbols": [
+            "format_chunk_for_embedding"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q03",
+      "category": "identifier",
+      "question": "What does parse_code_content do?",
+      "targets": [
+        {
+          "file": "backend/app/services/code_parser.py",
+          "symbols": [
+            "parse_code_content"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q04",
+      "category": "identifier",
+      "question": "Explain the _extract_python function.",
+      "targets": [
+        {
+          "file": "backend/app/services/code_parser.py",
+          "symbols": [
+            "_extract_python"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q05",
+      "category": "identifier",
+      "question": "How does clone_github_repository work?",
+      "targets": [
+        {
+          "file": "backend/app/services/repository_service.py",
+          "symbols": [
+            "clone_github_repository"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q06",
+      "category": "identifier",
+      "question": "What does validate_github_url check?",
+      "targets": [
+        {
+          "file": "backend/app/services/repository_service.py",
+          "symbols": [
+            "validate_github_url"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q07",
+      "category": "identifier",
+      "question": "Where is get_llm_provider implemented?",
+      "targets": [
+        {
+          "file": "backend/app/llm/factory.py",
+          "symbols": [
+            "get_llm_provider"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q08",
+      "category": "identifier",
+      "question": "Show the stream_repository_chat function.",
+      "targets": [
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "stream_repository_chat"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q09",
+      "category": "identifier",
+      "question": "What is the get_db dependency used for?",
+      "targets": [
+        {
+          "file": "backend/app/db/session.py",
+          "symbols": [
+            "get_db"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q10",
+      "category": "identifier",
+      "question": "Explain scan_source_files.",
+      "targets": [
+        {
+          "file": "backend/app/services/repository_service.py",
+          "symbols": [
+            "scan_source_files"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q11",
+      "category": "behavior",
+      "question": "How are source files split into functions and classes using the syntax tree?",
+      "targets": [
+        {
+          "file": "backend/app/services/code_parser.py",
+          "symbols": [
+            "parse_code_content",
+            "_extract_python",
+            "_extract_js_ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q12",
+      "category": "behavior",
+      "question": "How is a code chunk turned into the text that gets embedded?",
+      "targets": [
+        {
+          "file": "backend/app/services/embedding_service.py",
+          "symbols": [
+            "format_chunk_for_embedding"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q13",
+      "category": "behavior",
+      "question": "How is cosine similarity computed against the stored vectors?",
+      "targets": [
+        {
+          "file": "backend/app/services/search_service.py",
+          "symbols": [
+            "search_code_chunks"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q14",
+      "category": "behavior",
+      "question": "How does the assistant build the context it sends to the language model?",
+      "targets": [
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "build_rag_context",
+            "ask_repository"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q15",
+      "category": "behavior",
+      "question": "How does the server stream the answer to the chat client token by token?",
+      "targets": [
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "stream_repository_chat"
+          ]
+        },
+        {
+          "file": "backend/app/api/repositories.py",
+          "symbols": [
+            "chat_repository_endpoint"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q16",
+      "category": "behavior",
+      "question": "How are embeddings generated and saved for a repository?",
+      "targets": [
+        {
+          "file": "backend/app/services/embedding_service.py",
+          "symbols": [
+            "generate_repository_embeddings"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q17",
+      "category": "behavior",
+      "question": "How does the app decide which files and folders to skip when importing a repository?",
+      "targets": [
+        {
+          "file": "backend/app/services/repository_service.py",
+          "symbols": [
+            "scan_source_files"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q18",
+      "category": "behavior",
+      "question": "How does the API handle a request to import a GitHub repository?",
+      "targets": [
+        {
+          "file": "backend/app/api/repositories.py",
+          "symbols": [
+            "import_repo_endpoint"
+          ]
+        },
+        {
+          "file": "backend/app/services/repository_service.py",
+          "symbols": [
+            "import_repository"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q19",
+      "category": "behavior",
+      "question": "How does the system choose the similarity threshold for broad questions?",
+      "targets": [
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "_retrieve_rag_chunks"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q20",
+      "category": "behavior",
+      "question": "How are source citations produced for an answer?",
+      "targets": [
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "_prepare_sources"
+          ]
+        },
+        {
+          "file": "backend/app/schemas/rag.py",
+          "symbols": [
+            "RAGSourceItem"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q21",
+      "category": "behavior",
+      "question": "What happens when the Gemini API reports a rate limit or an invalid key?",
+      "targets": [
+        {
+          "file": "backend/app/llm/providers/gemini.py",
+          "symbols": [
+            "GeminiProvider._normalize_exception"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q22",
+      "category": "behavior",
+      "question": "How does the app check that the database connection is healthy?",
+      "targets": [
+        {
+          "file": "backend/app/api/routes.py",
+          "symbols": [
+            "db_health_check"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q23",
+      "category": "behavior",
+      "question": "How does the OpenAI provider convert conversation history into API messages?",
+      "targets": [
+        {
+          "file": "backend/app/llm/providers/openai.py",
+          "symbols": [
+            "OpenAIProvider._build_messages"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q24",
+      "category": "behavior",
+      "question": "How does the Ollama provider verify that the local server is reachable?",
+      "targets": [
+        {
+          "file": "backend/app/llm/providers/ollama.py",
+          "symbols": [
+            "OllamaProvider.health_check"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q25",
+      "category": "behavior",
+      "question": "How can I list the stored embeddings of a repository with pagination?",
+      "targets": [
+        {
+          "file": "backend/app/services/embedding_service.py",
+          "symbols": [
+            "get_repository_embeddings_list"
+          ]
+        },
+        {
+          "file": "backend/app/api/repositories.py",
+          "symbols": [
+            "get_repository_embeddings_endpoint"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q26",
+      "category": "cross_file",
+      "question": "Trace what happens from the chat endpoint to the language model response.",
+      "targets": [
+        {
+          "file": "backend/app/api/repositories.py",
+          "symbols": [
+            "chat_repository_endpoint"
+          ]
+        },
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "ask_repository",
+            "stream_repository_chat"
+          ]
+        },
+        {
+          "file": "backend/app/services/search_service.py",
+          "symbols": [
+            "search_code_chunks"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q27",
+      "category": "cross_file",
+      "question": "What is the full pipeline from importing a repository to being able to search it?",
+      "targets": [
+        {
+          "file": "backend/app/api/repositories.py",
+          "symbols": [
+            "import_repo_endpoint",
+            "parse_repository_endpoint",
+            "embed_repository_endpoint"
+          ]
+        },
+        {
+          "file": "backend/app/services/code_parser.py",
+          "symbols": [
+            "parse_repository_chunks"
+          ]
+        },
+        {
+          "file": "backend/app/services/embedding_service.py",
+          "symbols": [
+            "generate_repository_embeddings"
+          ]
+        },
+        {
+          "file": "backend/app/services/search_service.py",
+          "symbols": [
+            "search_code_chunks"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q28",
+      "category": "cross_file",
+      "question": "Which database models exist and how are they related to each other?",
+      "targets": [
+        {
+          "file": "backend/app/models/repository.py",
+          "symbols": [
+            "Repository"
+          ]
+        },
+        {
+          "file": "backend/app/models/file.py",
+          "symbols": [
+            "File"
+          ]
+        },
+        {
+          "file": "backend/app/models/code_chunk.py",
+          "symbols": [
+            "CodeChunk"
+          ]
+        },
+        {
+          "file": "backend/app/models/embedding.py",
+          "symbols": [
+            "Embedding"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q29",
+      "category": "cross_file",
+      "question": "How is the embedding model shared between indexing and search?",
+      "targets": [
+        {
+          "file": "backend/app/services/embedding_service.py",
+          "symbols": [
+            "get_embedding_model"
+          ]
+        },
+        {
+          "file": "backend/app/services/search_service.py",
+          "symbols": [
+            "search_code_chunks"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q30",
+      "category": "cross_file",
+      "question": "Where are LLM providers selected and what interface do they all implement?",
+      "targets": [
+        {
+          "file": "backend/app/llm/factory.py",
+          "symbols": [
+            "get_llm_provider"
+          ]
+        },
+        {
+          "file": "backend/app/llm/base.py",
+          "symbols": [
+            "BaseLLMProvider"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q31",
+      "category": "cross_file",
+      "question": "How do the chat request and response schemas connect to the service layer?",
+      "targets": [
+        {
+          "file": "backend/app/schemas/rag.py",
+          "symbols": [
+            "RAGChatRequest",
+            "RAGChatResponse"
+          ]
+        },
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "ask_repository"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q32",
+      "category": "cross_file",
+      "question": "How do errors raised by LLM providers end up as errors returned to the client?",
+      "targets": [
+        {
+          "file": "backend/app/llm/exceptions.py",
+          "symbols": [
+            "LLMError"
+          ]
+        },
+        {
+          "file": "backend/app/services/rag_service.py",
+          "symbols": [
+            "ask_repository"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q33",
+      "category": "config",
+      "question": "Where are the RAG similarity thresholds and top-k limits configured?",
+      "targets": [
+        {
+          "file": "backend/app/core/config.py",
+          "symbols": [
+            "Settings"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q34",
+      "category": "config",
+      "question": "How is the database connection URL built from environment settings?",
+      "targets": [
+        {
+          "file": "backend/app/core/config.py",
+          "symbols": [
+            "Settings.get_database_url"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q35",
+      "category": "data_model",
+      "question": "What columns does the code chunk table have?",
+      "targets": [
+        {
+          "file": "backend/app/models/code_chunk.py",
+          "symbols": [
+            "CodeChunk"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q36",
+      "category": "data_model",
+      "question": "How are vectors stored in PostgreSQL and what dimension do they have?",
+      "targets": [
+        {
+          "file": "backend/app/models/embedding.py",
+          "symbols": [
+            "Embedding"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q37",
+      "category": "data_model",
+      "question": "What fields does a semantic search result item contain?",
+      "targets": [
+        {
+          "file": "backend/app/schemas/repository.py",
+          "symbols": [
+            "SearchResultItem"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q38",
+      "category": "frontend",
+      "question": "Where does the dashboard send chat requests and read the streamed response?",
+      "targets": [
+        {
+          "file": "frontend/app/page.tsx",
+          "symbols": [
+            "RepoMindDashboard"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q39",
+      "category": "frontend",
+      "question": "What does the Next.js configuration file set up?",
+      "targets": [
+        {
+          "file": "frontend/next.config.ts"
+        }
+      ]
+    },
+    {
+      "id": "Q40",
+      "category": "frontend",
+      "question": "What does the root layout of the web app define?",
+      "targets": [
+        {
+          "file": "frontend/app/layout.tsx",
+          "symbols": [
+            "RootLayout"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q41",
+      "category": "non_code",
+      "question": "How is the pgvector extension enabled when the database container starts?",
+      "targets": [
+        {
+          "file": "docker/init.sql"
+        }
+      ]
+    },
+    {
+      "id": "Q42",
+      "category": "non_code",
+      "question": "Which database image and port does docker compose use?",
+      "targets": [
+        {
+          "file": "docker-compose.yml"
+        }
+      ]
+    },
+    {
+      "id": "Q43",
+      "category": "non_code",
+      "question": "What environment variables can be used to configure the backend?",
+      "targets": [
+        {
+          "file": "backend/.env.example"
+        }
+      ]
+    },
+    {
+      "id": "Q44",
+      "category": "non_code",
+      "question": "What are the project phases and how do I run the application?",
+      "targets": [
+        {
+          "file": "README.md"
+        }
+      ]
+    }
+  ]
+}

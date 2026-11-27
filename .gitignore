@@ -90,3 +90,6 @@ coverage.xml
 .cache/
 .parcel-cache/
 .vercel/
+
+# Retrieval evaluation results
+backend/eval/results/*.json
