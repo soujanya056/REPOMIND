@@ -19,6 +19,7 @@ from app.models.embedding import Embedding
 from app.models.file import File
 from app.models.repository import Repository
 from app.services.embedding_service import get_embedding_model
+from app.services.repository_stats import get_repository_counts, missing_chunks_reason
 
 logger = logging.getLogger("repomind.search")
 
@@ -117,9 +118,9 @@ def search_code_chunks(
                 + describe_embedding_mismatch(availability)
             )
         else:
-            message = (
-                f"Repository '{repo.owner}/{repo.name}' has no vector embeddings. "
-                "Please generate embeddings first via POST /api/repositories/{id}/embed."
+            reason = missing_chunks_reason(get_repository_counts(db, [repository_id])[repository_id])
+            message = f"Repository '{repo.owner}/{repo.name}' has no vector embeddings. " + (
+                reason or "Please generate embeddings first via POST /api/repositories/{id}/embed."
             )
         logger.warning(
             "Search repo %d: no usable embeddings (active=%s, available=%s)",

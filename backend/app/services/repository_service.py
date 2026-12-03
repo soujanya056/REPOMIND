@@ -402,7 +402,7 @@ def import_repository(
 
         return {
             "success": True,
-            "message": f"Repository '{owner}/{name}' imported successfully ({len(scanned_files)} files indexed).",
+            "message": f"Repository '{owner}/{name}' imported successfully ({len(scanned_files)} files discovered).",
             "repository": {
                 "id": repo.id,
                 "name": repo.name,

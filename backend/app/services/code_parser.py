@@ -388,7 +388,7 @@ def parse_repository_chunks(db: Session, repository_id: int) -> Dict[str, Any]:
     if not files:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Repository #{repository_id} has no indexed files. Import it first.",
+            detail=f"Repository #{repository_id} has no discovered files. Import it first.",
         )
 
     # ---- Clone to a temp directory ------------------------------------------
@@ -469,6 +469,11 @@ def parse_repository_chunks(db: Session, repository_id: int) -> Dict[str, Any]:
         # ---- Persist new chunks ----------------------------------------------
         if all_new_chunks:
             db.bulk_save_objects(all_new_chunks)
+
+        # Replaced chunks lose their embeddings (database cascade), so a status
+        # of "indexed" from an earlier embedding run no longer holds.
+        if file_ids_processed:
+            repo.status = "completed"
 
         db.commit()
 

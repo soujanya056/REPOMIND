@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  // The dashboard is the landing page; /dashboard is an alias for it.
+  async redirects() {
+    return [{ source: "/dashboard", destination: "/", permanent: false }];
+  },
   turbopack: {
     rules: {
       "*.css": {

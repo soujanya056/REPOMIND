@@ -37,6 +37,12 @@ class RepositoryResponse(BaseModel):
     file_count: int = 0
     chunk_count: int = 0
     embedding_count: int = 0
+    # Derived from stored rows (see app.services.repository_stats). None means
+    # "not computed", as in the import response, which is different from zero.
+    files_supported: Optional[int] = None
+    files_parsed: Optional[int] = None
+    files_indexed: Optional[int] = None
+    active_embedding_count: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 

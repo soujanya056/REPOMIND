@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.code_chunk import CodeChunk
-from app.models.embedding import Embedding
 from app.models.file import File
 from app.models.repository import Repository
 from app.schemas.rag import RAGChatRequest, RAGChatResponse
@@ -34,9 +33,24 @@ from app.services.embedding_service import (
 )
 from app.services.rag_service import ask_repository, stream_repository_chat
 from app.services.repository_service import import_repository
+from app.services.repository_stats import get_repository_counts
 from app.services.search_service import search_code_chunks
 
 router = APIRouter(prefix="/repositories", tags=["Repositories"])
+
+
+def _repository_response(repo: Repository, counts: Dict[str, int]) -> RepositoryResponse:
+    return RepositoryResponse(
+        id=repo.id,
+        name=repo.name,
+        github_url=repo.github_url,
+        owner=repo.owner,
+        default_branch=repo.default_branch,
+        status=repo.status,
+        created_at=repo.created_at,
+        updated_at=repo.updated_at,
+        **counts,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -70,50 +84,13 @@ def import_repo_endpoint(
 @router.get(
     "",
     response_model=List[RepositoryResponse],
-    summary="List all indexed repositories",
+    summary="List all imported repositories",
 )
 def list_repositories(db: Session = Depends(get_db)) -> List[RepositoryResponse]:
-    """Retrieve all ingested repositories with file, chunk, and embedding counts."""
+    """Retrieve all ingested repositories with their discovery, parsing and embedding counts."""
     repos = db.query(Repository).order_by(Repository.updated_at.desc()).all()
-    results = []
-    for r in repos:
-        file_ids = [
-            row[0]
-            for row in db.query(File.id).filter(File.repository_id == r.id).all()
-        ]
-        file_count = len(file_ids)
-
-        if file_ids:
-            chunk_ids = [
-                row[0]
-                for row in db.query(CodeChunk.id).filter(CodeChunk.file_id.in_(file_ids)).all()
-            ]
-            chunk_count = len(chunk_ids)
-            embedding_count = (
-                db.query(Embedding).filter(Embedding.chunk_id.in_(chunk_ids)).count()
-                if chunk_ids
-                else 0
-            )
-        else:
-            chunk_count = 0
-            embedding_count = 0
-
-        results.append(
-            RepositoryResponse(
-                id=r.id,
-                name=r.name,
-                github_url=r.github_url,
-                owner=r.owner,
-                default_branch=r.default_branch,
-                status=r.status,
-                created_at=r.created_at,
-                updated_at=r.updated_at,
-                file_count=file_count,
-                chunk_count=chunk_count,
-                embedding_count=embedding_count,
-            )
-        )
-    return results
+    counts = get_repository_counts(db, [r.id for r in repos])
+    return [_repository_response(r, counts[r.id]) for r in repos]
 
 
 @router.get(
@@ -132,40 +109,7 @@ def get_repository(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Repository with ID {repo_id} not found.",
         )
-    file_ids = [
-        row[0]
-        for row in db.query(File.id).filter(File.repository_id == repo.id).all()
-    ]
-    file_count = len(file_ids)
-
-    if file_ids:
-        chunk_ids = [
-            row[0]
-            for row in db.query(CodeChunk.id).filter(CodeChunk.file_id.in_(file_ids)).all()
-        ]
-        chunk_count = len(chunk_ids)
-        embedding_count = (
-            db.query(Embedding).filter(Embedding.chunk_id.in_(chunk_ids)).count()
-            if chunk_ids
-            else 0
-        )
-    else:
-        chunk_count = 0
-        embedding_count = 0
-
-    return RepositoryResponse(
-        id=repo.id,
-        name=repo.name,
-        github_url=repo.github_url,
-        owner=repo.owner,
-        default_branch=repo.default_branch,
-        status=repo.status,
-        created_at=repo.created_at,
-        updated_at=repo.updated_at,
-        file_count=file_count,
-        chunk_count=chunk_count,
-        embedding_count=embedding_count,
-    )
+    return _repository_response(repo, get_repository_counts(db, [repo.id])[repo.id])
 
 
 @router.get(

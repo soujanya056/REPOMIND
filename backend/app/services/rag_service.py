@@ -36,6 +36,7 @@ from app.services.rag_context import (  # noqa: F401  (re-exported for backward 
     sanitize_conversation_history,
 )
 from app.services.readme_service import fetch_readme
+from app.services.repository_stats import get_repository_counts, missing_chunks_reason
 from app.services.search_service import (
     describe_embedding_mismatch,
     get_embedding_availability,
@@ -293,8 +294,11 @@ def _clamp_top_k(top_k: Optional[int]) -> int:
     return max(1, min(top_k or settings.RAG_DEFAULT_TOP_K, settings.RAG_MAX_TOP_K))
 
 
-def _embedding_unavailable_answer(availability: Dict[str, Any]) -> str:
-    """Message for repositories that have no usable embeddings for the active model."""
+def _embedding_unavailable_answer(availability: Dict[str, Any], reason: Optional[str] = None) -> str:
+    """
+    Message for repositories that have no usable embeddings for the active model.
+    `reason` explains why there are no code chunks to embed, when that is the case.
+    """
     if availability["has_any"]:
         return (
             "Retrieval is unavailable: " + describe_embedding_mismatch(availability)
@@ -302,8 +306,16 @@ def _embedding_unavailable_answer(availability: Dict[str, Any]) -> str:
         )
     return (
         "Based on the retrieved code chunks, there is insufficient evidence in the repository to answer this question. "
-        "This repository has no vector embeddings generated yet. Please run Code Embedding first."
+        "This repository has no vector embeddings generated yet. "
+        + (reason or "Please run Code Embedding first.")
     )
+
+
+def _setup_reason(db: Session, repository_id: int, availability: Dict[str, Any]) -> Optional[str]:
+    """Only repositories with no embeddings at all can be missing code chunks."""
+    if availability["has_any"]:
+        return None
+    return missing_chunks_reason(get_repository_counts(db, [repository_id])[repository_id])
 
 
 def _no_chunks_answer() -> str:
@@ -434,7 +446,8 @@ async def ask_repository(
             "RAG repo %d: no usable embeddings (active=%s, available=%s)",
             repository_id, availability["active_model"], availability["available_models"],
         )
-        return _canned(_embedding_unavailable_answer(availability))
+        reason = _setup_reason(db, repository_id, availability)
+        return _canned(_embedding_unavailable_answer(availability, reason))
 
     # 4. Build prompts; refuse (without calling the LLM) when there is no evidence at all
     prep = await _prepare_generation(
@@ -546,7 +559,8 @@ async def stream_repository_chat(
             "RAG repo %d: no usable embeddings (active=%s, available=%s)",
             repository_id, availability["active_model"], availability["available_models"],
         )
-        for event in _canned_events(_embedding_unavailable_answer(availability)):
+        reason = _setup_reason(db, repository_id, availability)
+        for event in _canned_events(_embedding_unavailable_answer(availability, reason)):
             yield event
         return
 

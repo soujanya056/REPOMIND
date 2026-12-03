@@ -93,3 +93,6 @@ coverage.xml
 
 # Retrieval evaluation results
 backend/eval/results/*.json
+
+# frontend/lib/ is source code, not the Python build folder ignored above
+!frontend/lib/

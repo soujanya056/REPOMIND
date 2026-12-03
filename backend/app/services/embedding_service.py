@@ -29,6 +29,11 @@ from app.models.code_chunk import CodeChunk
 from app.models.embedding import Embedding
 from app.models.file import File
 from app.models.repository import Repository
+from app.services.repository_stats import (
+    get_repository_counts,
+    has_no_supported_files,
+    missing_chunks_reason,
+)
 
 logger = logging.getLogger("repomind.embedding")
 
@@ -138,13 +143,16 @@ def generate_repository_embeddings(
     )
 
     if not chunks_with_file:
+        counts = get_repository_counts(db, [repository_id])[repository_id]
+        next_step = (
+            missing_chunks_reason(counts)
+            if counts["file_count"] == 0 or has_no_supported_files(counts)
+            else "Please run AST code parsing first (/api/repositories/{id}/parse) "
+            "before generating embeddings."
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Repository '{repo.owner}/{repo.name}' has no code chunks. "
-                "Please run AST code parsing first (/api/repositories/{id}/parse) "
-                "before generating embeddings."
-            ),
+            detail=f"Repository '{repo.owner}/{repo.name}' has no code chunks. {next_step}",
         )
 
     # 3. Model validation & loading

@@ -593,9 +593,15 @@
       "question": "Where does the dashboard send chat requests and read the streamed response?",
       "targets": [
         {
-          "file": "frontend/app/page.tsx",
+          "file": "frontend/providers/chat-provider.tsx",
           "symbols": [
-            "RepoMindDashboard"
+            "ChatProvider"
+          ]
+        },
+        {
+          "file": "frontend/lib/sse.ts",
+          "symbols": [
+            "readChatStream"
           ]
         }
       ]
