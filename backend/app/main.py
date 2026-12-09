@@ -18,24 +18,20 @@ logger.setLevel(getattr(logging, str(settings.LOG_LEVEL).upper(), logging.INFO))
 async def lifespan(app: FastAPI):
     """
     Application lifespan manager.
-    Warms up the SentenceTransformer embedding model at startup so user
-    queries do not suffer from cold-start PyTorch model loading latency.
+    The embedding model loads on demand when first needed,
+    allowing the API server to start without waiting for model initialization.
     """
     effective = settings.describe_retrieval_config()
     logger.info("Effective retrieval/LLM configuration: %s", effective)
+
     if effective["rag_broad_threshold"] > effective["rag_threshold"]:
         logger.warning(
             "RAG_BROAD_QUERY_THRESHOLD (%.2f) is higher than RAG_SIMILARITY_THRESHOLD (%.2f); "
             "broad questions will be stricter than specific ones.",
             effective["rag_broad_threshold"], effective["rag_threshold"],
         )
-    try:
-        from app.services.embedding_service import get_embedding_model
-        logger.info("Warming up SentenceTransformer embedding model (%s)...", settings.EMBEDDING_MODEL_NAME)
-        get_embedding_model(settings.EMBEDDING_MODEL_NAME)
-        logger.info("Embedding model pre-loaded successfully. Ready for low-latency retrieval.")
-    except Exception as exc:
-        logger.warning("Could not warm up embedding model on startup: %s", exc)
+
+    logger.info("Embedding model will be loaded on demand.")
     yield
 
 
