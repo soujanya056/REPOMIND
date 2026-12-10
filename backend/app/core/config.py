@@ -17,8 +17,11 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
 
     # CORS settings
-    BACKEND_CORS_ORIGINS: List[str] = ["http://localhost:3000"]
-
+    BACKEND_CORS_ORIGINS: List[str] = [
+    "http://localhost:3000",
+    "https://repomind-iota.vercel.app",
+    "https://repomind-a13f0tmhh-soujanya056.vercel.app",
+] 
     # Database settings (PostgreSQL with pgvector)
     POSTGRES_SERVER: str = "localhost"
     POSTGRES_PORT: int = 5432
