@@ -5,7 +5,7 @@ Pure, dependency-free helpers: gold-set loading and validation, target matching,
 Recall@k / HitRate@k / MRR, threshold-rejection analysis, and embedding truncation
 statistics. Nothing here touches the database, the embedding model or the network, so it
 is unit-tested in tests/test_retrieval_eval.py. scripts/eval_retrieval.py wires it to the
-real database and the real Sentence Transformers tokenizer.
+real database and `search_code_chunks`.
 
 Definitions (used consistently so runs before/after each change are comparable)
 -------------------------------------------------------------------------------

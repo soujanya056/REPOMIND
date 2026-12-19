@@ -27,11 +27,7 @@ tree-sitter-python==0.25.0
 tree-sitter-javascript==0.25.0
 tree-sitter-typescript==0.23.2
 
-# Embedding Generation & Machine Learning
-sentence-transformers==3.4.1
-torch==2.15.0
-
-# LLM Providers (Phase 7: Configurable LLM-Based RAG Assistant)
+# LLM & Embedding Providers (Phase 7 + Gemini Embedding Migration)
 google-genai==3.6.1
 openai==3.57.0
 

@@ -14,7 +14,7 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Alert, Badge, Skeleton } from "@/components/ui/feedback";
 import { LabelledSelect } from "@/components/ui/form";
 import { PageContainer, PageHeader, Section } from "@/components/ui/layout";
-import { API_URL, apiJson, BACKEND_START_COMMAND, errorMessage } from "@/lib/api";
+import { API_URL, apiJson, errorMessage, IS_LOCAL_BACKEND } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import {
   ASSISTANT_TOP_K_OPTIONS,
@@ -70,8 +70,12 @@ function Connection() {
         <Row label="Last checked">{backend.lastChecked ? formatTime(backend.lastChecked) : "Not yet"}</Row>
       </dl>
       {backend.connection === "offline" && (
-        <Alert tone="warning" title="Start the backend" className="mt-3">
-          <code className="block overflow-x-auto whitespace-nowrap font-mono text-xs">{BACKEND_START_COMMAND}</code>
+        <Alert tone="warning" title={IS_LOCAL_BACKEND ? "Local backend unreachable" : "Backend unreachable"} className="mt-3">
+          <p className="text-xs">
+            {IS_LOCAL_BACKEND
+              ? `Could not reach the local backend server at ${API_URL}. Verify it is running and click Check now.`
+              : `Could not reach the deployed backend at ${API_URL}. Free-tier hosts may need up to a minute to wake from sleep before responding.`}
+          </p>
         </Alert>
       )}
       <div className="mt-4 flex flex-wrap gap-2">

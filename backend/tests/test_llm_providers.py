@@ -185,6 +185,26 @@ class TestOpenAIProvider:
         assert response.content == "Answer from OpenAI."
         assert response.model_provider == "openai"
 
+    @pytest.mark.anyio
+    async def test_openai_redacts_api_key_and_handles_empty_choices(self):
+        secret = "sk-fake-openai-key-999"
+        provider = OpenAIProvider(api_key=secret, model_name="gpt-4o-mini")
+
+        mock_resp = MagicMock()
+        mock_resp.choices = []
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(return_value=mock_resp)
+        provider._client = mock_client
+
+        with pytest.raises(LLMGenerationError, match="no choices"):
+            await provider.generate(prompt="test")
+
+        mock_client.models.retrieve = AsyncMock(side_effect=Exception(f"failed with {secret}"))
+        status = await provider.health_check()
+        assert not status.is_available
+        assert secret not in (status.error or "")
+        assert "[REDACTED]" in (status.error or "")
+
 
 class TestOllamaProvider:
     """Test Ollama local provider configuration and health checks."""
@@ -206,7 +226,20 @@ class TestOllamaProvider:
 
 
 class TestLLMAPIEndpoints:
-    """Test /api/llm/providers and /api/llm/health."""
+    """Test /api/llm/providers and /api/llm/health without making live network calls."""
+
+    @pytest.fixture(autouse=True)
+    def _mock_provider_health(self):
+        statuses = [
+            ProviderHealthStatus(provider="gemini", model="gemini-2.5-flash", configured=True, is_available=True),
+            ProviderHealthStatus(provider="openai", model="gpt-4o-mini", configured=False, is_available=False, error="OPENAI_API_KEY is not configured."),
+            ProviderHealthStatus(provider="ollama", model="llama3", configured=True, is_available=False, error="Ollama unreachable"),
+        ]
+        mock_provider = MagicMock()
+        mock_provider.health_check = AsyncMock(return_value=statuses[0])
+        with patch("app.api.llm.get_all_providers_status", AsyncMock(return_value=statuses)), \
+                patch("app.api.llm.get_llm_provider", return_value=mock_provider):
+            yield
 
     def test_get_providers_endpoint(self):
         res = client.get("/api/llm/providers")

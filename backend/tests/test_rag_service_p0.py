@@ -402,3 +402,53 @@ class TestDebugLogging:
         with caplog.at_level(logging.INFO, logger="repomind"), _run_ctx(provider, search):
             await ask_repository(MagicMock(), 1, "How does main() work?")
         assert "Adaptive RAG fallback rejected" in caplog.text and "0.0100" in caplog.text
+
+
+class TestProductionHardening:
+    def test_build_rag_context_deduplicates_identical_chunks_and_bounds_size(self):
+        dup1 = dict(CHUNK)
+        dup2 = dict(CHUNK, chunk_id=99)
+        other = dict(CHUNK, chunk_id=8, file_path="app/big.py", symbol_name="big", content="x = 1\n" * 500)
+        ctx = rag_service.build_rag_context([dup1, dup2, other], max_context_chars=150)
+        assert ctx.count("[1] File: app/main.py") == 1
+        assert "app/big.py" not in ctx
+
+    @pytest.mark.anyio
+    async def test_invalid_provider_returns_400(self):
+        with pytest.raises(HTTPException) as exc:
+            await ask_repository(MagicMock(), 1, "How does main() work?", provider_name="does_not_exist")
+        assert exc.value.status_code == 400
+
+    @pytest.mark.anyio
+    async def test_stream_missing_repository_emits_not_found_error(self):
+        db = MagicMock()
+        db.query.return_value.filter.return_value.first.return_value = None
+        events = await _collect(stream_repository_chat(db, 99999, "Explain this repo", provider_name="gemini"))
+        assert any(e["type"] == "error" and "not found" in e["message"].lower() for e in events)
+
+    @pytest.mark.anyio
+    async def test_unconfigured_provider_fails_upfront_without_search(self):
+        class UnconfiguredProvider(FakeProvider):
+            is_configured = property(lambda self: False)
+
+        search = _search_returning([CHUNK])
+        with _run_ctx(UnconfiguredProvider(), search):
+            with pytest.raises(HTTPException) as exc:
+                await ask_repository(MagicMock(), 1, "How does main() work?")
+        assert exc.value.status_code == 400
+        assert search.calls == []
+
+        with _run_ctx(UnconfiguredProvider(), search):
+            events = await _collect(stream_repository_chat(MagicMock(), 1, "How does main() work?"))
+        assert any(e["type"] == "error" and "not configured" in e["message"].lower() for e in events)
+        assert search.calls == []
+
+    @pytest.mark.anyio
+    async def test_sources_match_selected_chunks_when_context_budget_truncates(self):
+        provider = FakeProvider()
+        second = dict(CHUNK, chunk_id=8, file_path="app/big.py", symbol_name="big", content="x = 1\n" * 500)
+        search = _search_returning([CHUNK, second])
+        with patch.object(rag_service, "MAX_RAG_CONTEXT_CHARS", 180), _run_ctx(provider, search):
+            res = await ask_repository(MagicMock(), 1, "How does main() work?")
+        assert [s.chunk_id for s in res["sources"]] == [7]
+        assert "app/big.py" not in provider.last_prompt

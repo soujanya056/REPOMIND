@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Base backend directory: C:\Users\SOUJANYA\RepoMind\backend
@@ -30,8 +30,8 @@ class Settings(BaseSettings):
     POSTGRES_DB: str = "repomind"
     DATABASE_URL: Optional[str] = None
 
-    # Embedding configuration (Sentence Transformers default: all-MiniLM-L6-v2, 384 dimensions)
-    EMBEDDING_MODEL_NAME: str = "all-MiniLM-L6-v2"
+    # Embedding configuration (Gemini default: gemini-embedding-001, 384 dimensions)
+    EMBEDDING_MODEL_NAME: str = "gemini-embedding-001"
     EMBEDDING_DIMENSION: int = 384
 
     # Semantic Search configuration
@@ -86,6 +86,32 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
+    @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                import json
+                items = json.loads(raw)
+            else:
+                items = raw.split(",")
+        elif isinstance(value, list):
+            items = value
+        else:
+            return value
+
+        normalized: List[str] = []
+        seen = set()
+        for item in items:
+            origin = str(item).strip().rstrip("/")
+            if origin and origin not in seen:
+                seen.add(origin)
+                normalized.append(origin)
+        return normalized
+
     @model_validator(mode="after")
     def _validate_thresholds(self) -> "Settings":
         for name in (
@@ -124,7 +150,15 @@ class Settings(BaseSettings):
 
     def get_database_url(self) -> str:
         if self.DATABASE_URL:
-            return self.DATABASE_URL
+            url = self.DATABASE_URL.strip()
+            if url.startswith("postgres://"):
+                url = "postgresql+psycopg://" + url[len("postgres://"):]
+            elif url.startswith("postgresql://"):
+                url = "postgresql+psycopg://" + url[len("postgresql://"):]
+            if "neon.tech" in url and "sslmode=" not in url:
+                separator = "&" if "?" in url else "?"
+                url = f"{url}{separator}sslmode=require"
+            return url
         return (
             f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
             f"@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"

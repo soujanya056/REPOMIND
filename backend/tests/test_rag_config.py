@@ -33,8 +33,9 @@ class TestEnvExampleMatchesDefaults:
     def test_retrieval_and_generation_values_match_code_defaults(self):
         """Regression: .env.example used RAG_SIMILARITY_THRESHOLD=0.20 while the code default is 0.10."""
         example = _parse_env_example()
-        checked = [k for k in example if k.startswith(("RAG_", "SEARCH_", "GEMINI_", "LLM_", "LOG_"))
+        checked = [k for k in example if k.startswith(("EMBEDDING_", "RAG_", "SEARCH_", "GEMINI_", "LLM_", "LOG_"))
                    and k not in SECRET_KEYS and k in Settings.model_fields]
+        assert "EMBEDDING_MODEL_NAME" in checked
         assert "RAG_SIMILARITY_THRESHOLD" in checked
         assert "RAG_BROAD_QUERY_THRESHOLD" in checked
         for key in checked:
@@ -80,3 +81,20 @@ class TestThresholdValidation:
         flat = repr(described)
         assert "AIzaSy-super-secret" not in flat and "sk-secret" not in flat
         assert described["rag_threshold"] == s.RAG_SIMILARITY_THRESHOLD
+
+    def test_database_url_normalizes_postgres_schemes(self):
+        assert _settings(DATABASE_URL="postgres://u:p@host/db").get_database_url() == "postgresql+psycopg://u:p@host/db"
+        assert _settings(DATABASE_URL="postgresql://u:p@host/db").get_database_url() == "postgresql+psycopg://u:p@host/db"
+        assert _settings(DATABASE_URL="postgresql+psycopg://u:p@host/db").get_database_url() == "postgresql+psycopg://u:p@host/db"
+        assert _settings(DATABASE_URL="postgresql://u:p@ep-x.aws.neon.tech/neondb").get_database_url() == (
+            "postgresql+psycopg://u:p@ep-x.aws.neon.tech/neondb?sslmode=require"
+        )
+
+    def test_cors_origins_accepts_comma_separated_and_strips_slashes(self):
+        s = _settings(BACKEND_CORS_ORIGINS="https://a.vercel.app/, https://b.vercel.app")
+        assert s.BACKEND_CORS_ORIGINS == ["https://a.vercel.app", "https://b.vercel.app"]
+
+    def test_default_cors_preserves_vercel_origins(self):
+        s = _settings()
+        assert "https://repomind-iota.vercel.app" in s.BACKEND_CORS_ORIGINS
+        assert "https://repomind-a13f0tmhh-soujanya056.vercel.app" in s.BACKEND_CORS_ORIGINS

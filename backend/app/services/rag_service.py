@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.llm import get_llm_provider
-from app.llm.exceptions import LLMError
+from app.llm.exceptions import LLMConfigurationError, LLMError
 from app.models.code_chunk import CodeChunk
 from app.models.file import File
 from app.models.repository import Repository
@@ -46,6 +46,25 @@ from app.services.search_service import (
 logger = logging.getLogger("repomind.rag")
 
 TRUNCATION_NOTE = "\n\n_[Response truncated: the model reached its output token limit.]_"
+MAX_RAG_CONTEXT_CHARS = 24000
+
+
+def _deduplicate_chunks(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Remove duplicate chunks while preserving ranked similarity order."""
+    seen = set()
+    unique: List[Dict[str, Any]] = []
+    for chunk in chunks:
+        key = (
+            chunk.get("file_path"),
+            chunk.get("start_line"),
+            chunk.get("end_line"),
+            (chunk.get("content") or "").strip(),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(chunk)
+    return unique
 
 
 def _load_overview_inputs(db: Session, repository_id: int):
@@ -126,31 +145,55 @@ async def _build_broad_overview(db: Session, repository_id: int) -> tuple[str, b
     return overview, bool(readme and readme.get("text"))
 
 
+def _format_chunk_entry(idx: int, chunk: Dict[str, Any]) -> str:
+    file_path = chunk.get("file_path", "unknown")
+    symbol = chunk.get("symbol_name") or "top-level"
+    start_line = chunk.get("start_line", 1)
+    end_line = chunk.get("end_line", 1)
+    language = chunk.get("language") or "text"
+    content = chunk.get("content", "").strip()
+    header = f"[{idx}] File: {file_path} | Symbol: {symbol} | Lines: {start_line}-{end_line} | Language: {language}"
+    return f"{header}\n```{language}\n{content}\n```"
+
+
+def select_context_chunks(
+    chunks: List[Dict[str, Any]],
+    repo_structure: Optional[str] = None,
+    max_context_chars: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Deduplicate chunks and retain only those that fit within `max_context_chars`."""
+    if not chunks:
+        return []
+    budget = MAX_RAG_CONTEXT_CHARS if max_context_chars is None else max_context_chars
+    used_chars = len(repo_structure) if repo_structure else 0
+    selected: List[Dict[str, Any]] = []
+    for chunk in _deduplicate_chunks(chunks):
+        idx = len(selected) + 1
+        entry = _format_chunk_entry(idx, chunk)
+        if idx > 1 and used_chars + len(entry) > budget:
+            break
+        selected.append(chunk)
+        used_chars += len(entry)
+    return selected
+
+
 def build_rag_context(
     chunks: List[Dict[str, Any]],
     repo_structure: Optional[str] = None,
+    max_context_chars: Optional[int] = None,
 ) -> str:
     """
     Format retrieved code chunks into a compact, structured context block with citations.
     Optionally prepends the labelled repository overview (metadata / structure / README).
+    Deduplicates identical chunks and bounds total context size to protect token limits.
     """
     sections = []
     if repo_structure:
         sections.append(repo_structure)
 
-    if chunks:
-        context_lines = []
-        for idx, chunk in enumerate(chunks, 1):
-            file_path = chunk.get("file_path", "unknown")
-            symbol = chunk.get("symbol_name") or "top-level"
-            start_line = chunk.get("start_line", 1)
-            end_line = chunk.get("end_line", 1)
-            language = chunk.get("language") or "text"
-            content = chunk.get("content", "").strip()
-
-            header = f"[{idx}] File: {file_path} | Symbol: {symbol} | Lines: {start_line}-{end_line} | Language: {language}"
-            code_block = f"```{language}\n{content}\n```"
-            context_lines.append(f"{header}\n{code_block}")
+    selected_chunks = select_context_chunks(chunks, repo_structure=repo_structure, max_context_chars=max_context_chars)
+    if selected_chunks:
+        context_lines = [_format_chunk_entry(idx, chunk) for idx, chunk in enumerate(selected_chunks, 1)]
         sections.append(
             "### SOURCE CODE CHUNKS (retrieved by semantic search; verified source code, cite as [n]):\n"
             + "\n\n".join(context_lines)
@@ -224,7 +267,7 @@ def _retrieve_rag_chunks(
     )
     retrieval_ms = round((time.perf_counter() - start_retrieval) * 1000, 2)
 
-    raw_chunks = search_results.get("results", [])
+    raw_chunks = _deduplicate_chunks(search_results.get("results", []))
     repo_name = search_results.get("repository_name", "")
     if search_results.get("message"):
         info["search_message"] = search_results["message"]
@@ -244,7 +287,7 @@ def _retrieve_rag_chunks(
         info["top_similarity"] = best
         # Only accept fallback if top candidate has non-trivial relevance
         if candidates and best >= min_sim:
-            raw_chunks = [c for c in candidates if c["similarity"] >= min_sim]
+            raw_chunks = _deduplicate_chunks([c for c in candidates if c["similarity"] >= min_sim])
             info["fallback_applied"] = True
             logger.info(
                 "Adaptive RAG threshold fallback applied: %d chunks accepted (top similarity: %.4f, floor: %.2f)",
@@ -370,14 +413,15 @@ async def _prepare_generation(
     history, dropped = sanitize_conversation_history(
         conversation_history, max_messages=settings.RAG_HISTORY_MAX_MESSAGES
     )
-    context_str = build_rag_context(raw_chunks, repo_structure=overview or None)
+    selected_chunks = select_context_chunks(raw_chunks, repo_structure=overview or None)
+    context_str = build_rag_context(selected_chunks, repo_structure=overview or None)
     system_prompt = build_system_prompt()
-    user_prompt = build_user_prompt(question, context_str, has_code_chunks=bool(raw_chunks))
+    user_prompt = build_user_prompt(question, context_str, has_code_chunks=bool(selected_chunks))
 
     logger.info(
         "RAG prompt for repo %d | broad=%s | code_chunks=%d | overview=%s | readme=%s | "
         "context_chars=%d | prompt_chars=%d | history_in=%d history_sent=%d dropped=%d",
-        repository_id, is_broad, len(raw_chunks), bool(overview), readme_included,
+        repository_id, is_broad, len(selected_chunks), bool(overview), readme_included,
         len(context_str), len(user_prompt) + len(system_prompt),
         len(conversation_history or []), len(history or []), dropped,
     )
@@ -387,6 +431,7 @@ async def _prepare_generation(
         "history": history,
         "history_dropped": dropped,
         "readme_included": readme_included,
+        "selected_chunks": selected_chunks,
     }
 
 
@@ -409,21 +454,30 @@ async def ask_repository(
             detail="Question must not be empty or whitespace.",
         )
 
-    # 1. Resolve LLM provider
-    provider = get_llm_provider(provider_name)
-    effective_top_k = _clamp_top_k(top_k)
+    # 1. Resolve and validate LLM provider configuration
+    try:
+        provider = get_llm_provider(provider_name)
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.message,
+        ) from exc
+    if not provider.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"LLM provider '{provider.provider_name}' is not configured.",
+        )
 
-    # 2. Semantic search retrieval with adaptive thresholding
-    raw_chunks, repo_name, retrieval_ms, is_broad, info = _retrieve_rag_chunks(
-        db=db,
-        repository_id=repository_id,
-        cleaned_question=cleaned_question,
-        effective_top_k=effective_top_k,
-        threshold=threshold,
-    )
-    sources = _prepare_sources(raw_chunks)
+    # 2. Verify repository exists before checking embeddings or running vector search
+    repo = db.query(Repository).filter(Repository.id == repository_id).first()
+    if repo is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Repository with ID {repository_id} not found.",
+        )
+    repo_name = f"{repo.owner}/{repo.name}" if isinstance(getattr(repo, "owner", None), str) else ""
 
-    def _canned(answer: str) -> Dict[str, Any]:
+    def _canned(answer: str, retrieval_ms: float = 0.0) -> Dict[str, Any]:
         return {
             "repository_id": repository_id,
             "repository_name": repo_name,
@@ -439,7 +493,7 @@ async def ask_repository(
             },
         }
 
-    # 3. Check embeddings exist for the ACTIVE model (same helper search uses)
+    # 3. Check embeddings exist for the ACTIVE model before invoking query embedding
     availability = get_embedding_availability(db, repository_id)
     if not availability["has_active"]:
         logger.warning(
@@ -449,13 +503,27 @@ async def ask_repository(
         reason = _setup_reason(db, repository_id, availability)
         return _canned(_embedding_unavailable_answer(availability, reason))
 
-    # 4. Build prompts; refuse (without calling the LLM) when there is no evidence at all
+    effective_top_k = _clamp_top_k(top_k)
+
+    # 4. Semantic search retrieval with adaptive thresholding
+    raw_chunks, search_repo_name, retrieval_ms, is_broad, info = _retrieve_rag_chunks(
+        db=db,
+        repository_id=repository_id,
+        cleaned_question=cleaned_question,
+        effective_top_k=effective_top_k,
+        threshold=threshold,
+    )
+    repo_name = search_repo_name or repo_name
+
+    # 5. Build prompts; refuse (without calling the LLM) when there is no evidence at all
     prep = await _prepare_generation(
         db, repository_id, cleaned_question, raw_chunks, is_broad, conversation_history
     )
     if prep is None:
         logger.info("RAG repo %d: no evidence retrieved; returning insufficient-evidence answer", repository_id)
-        return _canned(_no_chunks_answer())
+        return _canned(_no_chunks_answer(), retrieval_ms=retrieval_ms)
+
+    sources = _prepare_sources(prep["selected_chunks"])
 
     # 5. Invoke LLM provider
     start_gen = time.perf_counter()
@@ -528,6 +596,10 @@ async def stream_repository_chat(
         err_event = {"type": "error", "message": f"Provider configuration error: {e}"}
         yield f"data: {json.dumps(err_event)}\n\n"
         return
+    if not provider.is_configured:
+        err_event = {"type": "error", "message": f"LLM provider '{provider.provider_name}' is not configured."}
+        yield f"data: {json.dumps(err_event)}\n\n"
+        return
 
     # Initial start event
     start_event = {
@@ -552,7 +624,14 @@ async def stream_repository_chat(
         }
         return token, f"data: {json.dumps(done_event)}\n\n"
 
-    # 2. Check embeddings exist for the ACTIVE model (same helper search uses)
+    # 2. Verify repository exists before inspecting embeddings
+    repo = db.query(Repository).filter(Repository.id == repository_id).first()
+    if repo is None:
+        err_event = {"type": "error", "message": f"Repository with ID {repository_id} not found."}
+        yield f"data: {json.dumps(err_event)}\n\n"
+        return
+
+    # 3. Check embeddings exist for the ACTIVE model (same helper search uses)
     availability = get_embedding_availability(db, repository_id)
     if not availability["has_active"]:
         logger.warning(
@@ -581,8 +660,6 @@ async def stream_repository_chat(
         yield f"data: {json.dumps(err_event)}\n\n"
         return
 
-    sources = _prepare_sources(raw_chunks)
-
     # 4. Build prompts; refuse (without calling the LLM) when there is no evidence at all
     try:
         prep = await _prepare_generation(
@@ -599,6 +676,8 @@ async def stream_repository_chat(
         for event in _canned_events(_no_chunks_answer(), retrieval_ms=retrieval_ms):
             yield event
         return
+
+    sources = _prepare_sources(prep["selected_chunks"])
 
     # 5. Stream LLM tokens
     start_gen = time.perf_counter()

@@ -3,15 +3,21 @@ Unit and Integration Tests for RepoMind RAG Service & Code Assistant (Phase 7)
 """
 
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+import math
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db.session import SessionLocal
+from app.core.config import settings
+from app.db.session import get_db
 from app.llm.base import BaseLLMProvider, LLMResponse, ProviderHealthStatus
 from app.llm.exceptions import LLMAuthenticationError, LLMConfigurationError, LLMError
 from app.llm.factory import _PROVIDER_INSTANCES
 from app.main import app
+from app.models.code_chunk import CodeChunk
+from app.models.embedding import Embedding
+from app.models.file import File
 from app.models.repository import Repository
 from app.services.rag_service import (
     ask_repository,
@@ -71,10 +77,242 @@ class MockTestProvider(BaseLLMProvider):
         )
 
 
+def _unit_vector(dim: int, weights_by_index: dict[int, float]) -> list[float]:
+    """Build a normalized deterministic vector of length `dim` from sparse axis weights."""
+    vec = [0.0] * dim
+    for idx, weight in weights_by_index.items():
+        vec[idx] = float(weight)
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm <= 0.0:
+        raise ValueError("Unit vector weights must have positive norm")
+    return [x / norm for x in vec]
+
+
+def _cosine_distance(vec_a: list[float], vec_b: list[float]) -> float:
+    """Compute exact pgvector-equivalent cosine distance `1 - cos_sim(a, b)`."""
+    dot = sum(a * b for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(a * a for a in vec_a))
+    norm_b = math.sqrt(sum(b * b for b in vec_b))
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 1.0
+    return 1.0 - (dot / (norm_a * norm_b))
+
+
+_INDEXED_REPO_ID = 101
+_EMPTY_REPO_ID = 102
+
+_SYNTHETIC_REPOS = {
+    _INDEXED_REPO_ID: SimpleNamespace(
+        id=_INDEXED_REPO_ID,
+        owner="acme",
+        name="crypto-demo",
+        github_url="https://github.com/acme/crypto-demo",
+        default_branch="main",
+        status="indexed",
+    ),
+    _EMPTY_REPO_ID: SimpleNamespace(
+        id=_EMPTY_REPO_ID,
+        owner="acme",
+        name="empty-demo",
+        github_url="https://github.com/acme/empty-demo",
+        default_branch="main",
+        status="imported",
+    ),
+}
+
+_SYNTHETIC_FILES = {
+    _INDEXED_REPO_ID: [
+        SimpleNamespace(id=1, repository_id=_INDEXED_REPO_ID, file_path="src/cipher.py", language="python", file_size=512),
+        SimpleNamespace(id=2, repository_id=_INDEXED_REPO_ID, file_path="src/key_utils.py", language="python", file_size=384),
+        SimpleNamespace(id=3, repository_id=_INDEXED_REPO_ID, file_path="README.md", language="markdown", file_size=256),
+    ],
+    _EMPTY_REPO_ID: [],
+}
+
+
+def _synthetic_chunk_records() -> list[dict]:
+    """Return deterministic code chunks with unit 384-d vectors aligned to settings."""
+    dim = settings.EMBEDDING_DIMENSION
+    return [
+        {
+            "chunk_id": 1,
+            "repository_id": _INDEXED_REPO_ID,
+            "file_path": "src/cipher.py",
+            "language": "python",
+            "symbol_name": "encrypt_file",
+            "start_line": 10,
+            "end_line": 28,
+            "content": "def encrypt_file(data: bytes, key: bytes) -> bytes:\n    return aes_gcm_encrypt(data, key)",
+            "model_name": settings.EMBEDDING_MODEL_NAME,
+            "vector": _unit_vector(dim, {0: 1.0}),
+        },
+        {
+            "chunk_id": 2,
+            "repository_id": _INDEXED_REPO_ID,
+            "file_path": "src/key_utils.py",
+            "language": "python",
+            "symbol_name": "verify_key",
+            "start_line": 15,
+            "end_line": 26,
+            "content": "def verify_key(key: bytes) -> bool:\n    return len(key) == 32",
+            "model_name": settings.EMBEDDING_MODEL_NAME,
+            "vector": _unit_vector(dim, {0: 0.6, 1: 0.8}),
+        },
+        {
+            "chunk_id": 3,
+            "repository_id": _INDEXED_REPO_ID,
+            "file_path": "src/key_utils.py",
+            "language": "python",
+            "symbol_name": "generate_key",
+            "start_line": 1,
+            "end_line": 12,
+            "content": "def generate_key() -> bytes:\n    return os.urandom(32)",
+            "model_name": settings.EMBEDDING_MODEL_NAME,
+            "vector": _unit_vector(dim, {1: 1.0}),
+        },
+    ]
+
+
+def _extract_filter_value(criterion) -> tuple[str | None, object]:
+    """Read `(column_key, literal_value)` from a simple SQLAlchemy `==` criterion."""
+    left = getattr(criterion, "left", None)
+    right = getattr(criterion, "right", None)
+    key = getattr(left, "key", None) or getattr(left, "name", None)
+    value = getattr(right, "value", None)
+    return key, value
+
+
+class _FakeRAGQuery:
+    """In-memory SQLAlchemy Query double supporting the read queries in rag/search tests."""
+
+    def __init__(self, entities: tuple):
+        self._entities = entities
+        self._repo_id: int | None = None
+        self._model_name: str | None = None
+        self._limit: int | None = None
+
+    def select_from(self, *_args):
+        return self
+
+    def join(self, *_args, **_kwargs):
+        return self
+
+    def filter(self, *criteria):
+        for criterion in criteria:
+            key, val = _extract_filter_value(criterion)
+            if key in ("id", "repository_id") and val is not None:
+                self._repo_id = int(val)
+            elif key == "model_name" and val is not None:
+                self._model_name = str(val)
+        return self
+
+    def order_by(self, *_args):
+        return self
+
+    def distinct(self):
+        return self
+
+    def limit(self, value: int):
+        self._limit = value
+        return self
+
+    def first(self):
+        if len(self._entities) == 1 and self._entities[0] is Repository and self._repo_id is not None:
+            return _SYNTHETIC_REPOS.get(self._repo_id)
+        rows = self.all()
+        return rows[0] if rows else None
+
+    def scalar(self):
+        if self._repo_id == _INDEXED_REPO_ID:
+            return len(_synthetic_chunk_records())
+        return 0
+
+    def all(self):
+        if len(self._entities) == 1 and self._entities[0] is File:
+            return list(_SYNTHETIC_FILES.get(self._repo_id, []))
+
+        first_entity = self._entities[0]
+        # `get_embedding_availability`: db.query(Embedding.model_name)...
+        if getattr(first_entity, "key", None) == "model_name":
+            if self._repo_id == _INDEXED_REPO_ID:
+                models = sorted({c["model_name"] for c in _synthetic_chunk_records()})
+                return [(m,) for m in models]
+            return []
+
+        # Vector similarity search: db.query(CodeChunk.id.label("chunk_id"), ..., distance_expr)
+        distance_col = self._entities[-1]
+        distance_expr = getattr(distance_col, "element", distance_col)
+        query_vector = getattr(getattr(distance_expr, "right", None), "value", None)
+        chunks = [
+            c
+            for c in _synthetic_chunk_records()
+            if (self._repo_id is None or c["repository_id"] == self._repo_id)
+            and (self._model_name is None or c["model_name"] == self._model_name)
+        ]
+        scored = []
+        for c in chunks:
+            dist = _cosine_distance(list(query_vector), c["vector"]) if query_vector else 1.0
+            scored.append(
+                SimpleNamespace(
+                    chunk_id=c["chunk_id"],
+                    file_path=c["file_path"],
+                    language=c["language"],
+                    symbol_name=c["symbol_name"],
+                    start_line=c["start_line"],
+                    end_line=c["end_line"],
+                    content=c["content"],
+                    distance=dist,
+                )
+            )
+        scored.sort(key=lambda row: row.distance)
+        if self._limit is not None:
+            scored = scored[: self._limit]
+        return scored
+
+
+class _FakeExecuteResult:
+    """Minimal result wrapper for `get_repository_counts` raw SQL calls."""
+
+    def __init__(self, repository_ids):
+        self._rows = []
+        for rid in repository_ids:
+            if rid == _INDEXED_REPO_ID:
+                chunks = _synthetic_chunk_records()
+                self._rows.append(
+                    {
+                        "repository_id": rid,
+                        "file_count": len(_SYNTHETIC_FILES[_INDEXED_REPO_ID]),
+                        "files_supported": 2,
+                        "files_parsed": 2,
+                        "files_indexed": 2,
+                        "chunk_count": len(chunks),
+                        "embedding_count": len(chunks),
+                        "active_embedding_count": len(chunks),
+                    }
+                )
+
+    def mappings(self):
+        return self._rows
+
+
+class _FakeRAGSession:
+    """Self-contained read-only SQLAlchemy Session double (never touches Neon)."""
+
+    def query(self, *entities):
+        return _FakeRAGQuery(entities)
+
+    def execute(self, _statement, params=None):
+        repo_ids = (params or {}).get("repository_ids", [])
+        return _FakeExecuteResult(repo_ids)
+
+    def close(self):
+        pass
+
+
 @pytest.fixture
 def db_session():
-    """Database session fixture."""
-    session = SessionLocal()
+    """Self-contained in-memory session fixture (independent of live Neon data)."""
+    session = _FakeRAGSession()
     try:
         yield session
     finally:
@@ -82,28 +320,15 @@ def db_session():
 
 
 @pytest.fixture
-def indexed_repo_id(db_session):
-    """Find a repository that has indexed embeddings (Repo 3 or 5)."""
-    from app.models.code_chunk import CodeChunk
-    from app.models.embedding import Embedding
-    from app.models.file import File
-    emb = db_session.query(Embedding).join(CodeChunk).join(File).first()
-    if emb and emb.chunk and emb.chunk.file:
-        return emb.chunk.file.repository_id
-    pytest.skip("No repository with embeddings found in database")
+def indexed_repo_id():
+    """Deterministic synthetic repository ID containing indexed 384-d embeddings."""
+    return _INDEXED_REPO_ID
 
 
 @pytest.fixture
-def empty_repo_id(db_session):
-    """Find a repository with 0 chunks/embeddings (e.g. Repo 2)."""
-    repos = db_session.query(Repository).all()
-    from app.models.code_chunk import CodeChunk
-    from app.models.file import File
-    for r in repos:
-        count = db_session.query(CodeChunk).join(File).filter(File.repository_id == r.id).count()
-        if count == 0:
-            return r.id
-    pytest.skip("No empty repository found in database")
+def empty_repo_id():
+    """Deterministic synthetic repository ID with 0 chunks and 0 embeddings."""
+    return _EMPTY_REPO_ID
 
 
 class TestRAGContextAndPrompts:
@@ -176,8 +401,38 @@ class TestRAGValidationAndEdgeCases:
             assert mock_provider.last_prompt is None
 
 
+def _build_deterministic_query_vector() -> list[float]:
+    """Return a normalized deterministic 384-d query vector independent of any live DB.
+
+    Produces exact cosine similarities against `_synthetic_chunk_records()`:
+      - encrypt_file: 0.60
+      - verify_key:   0.36
+      - generate_key: 0.00
+    """
+    return _unit_vector(settings.EMBEDDING_DIMENSION, {0: 0.6, 2: 0.8})
+
+
+def _patch_rag_external_calls(monkeypatch) -> None:
+    """Patch external Gemini embedding generation and GitHub README network calls."""
+    from app.services import rag_service, search_service
+
+    query_vector = _build_deterministic_query_vector()
+    monkeypatch.setattr(
+        search_service,
+        "generate_embeddings",
+        lambda texts, task_type="RETRIEVAL_DOCUMENT", batch_size=32: [
+            list(query_vector) for _ in texts
+        ],
+    )
+    monkeypatch.setattr(rag_service, "fetch_readme", AsyncMock(return_value=None))
+
+
 class TestRAGExecutionWithMockProvider:
     """Test full RAG generation and citation grounding."""
+
+    @pytest.fixture(autouse=True)
+    def _mock_external_calls(self, monkeypatch):
+        _patch_rag_external_calls(monkeypatch)
 
     @pytest.mark.anyio
     async def test_ask_repository_success(self, db_session, indexed_repo_id):
@@ -256,6 +511,19 @@ class TestRAGExecutionWithMockProvider:
 
 class TestRAGChatEndpoint:
     """Test POST /api/repositories/{repo_id}/chat endpoint via TestClient."""
+
+    @pytest.fixture(autouse=True)
+    def _mock_external_calls(self, monkeypatch, db_session):
+        _patch_rag_external_calls(monkeypatch)
+        previous_override = app.dependency_overrides.get(get_db)
+        app.dependency_overrides[get_db] = lambda: db_session
+        try:
+            yield
+        finally:
+            if previous_override is None:
+                app.dependency_overrides.pop(get_db, None)
+            else:
+                app.dependency_overrides[get_db] = previous_override
 
     def test_post_chat_non_streaming(self, indexed_repo_id):
         mock_provider = MockTestProvider("Detailed grounded answer.")

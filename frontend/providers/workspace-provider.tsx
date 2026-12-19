@@ -85,6 +85,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [operations, setOperations] = useState<Record<number, RepositoryOperation>>({});
   const running = useRef(new Set<number>());
   const hasRepositories = useRef(false);
+  const hasProviders = useRef(false);
+  const connectionRef = useRef<Connection>("checking");
 
   const refreshRepositories = useCallback(async () => {
     try {
@@ -103,6 +105,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const refreshProviders = useCallback(async () => {
     try {
       const data = await apiJson<ProvidersResponse>("/api/llm/providers");
+      hasProviders.current = true;
       setProviders(data.providers ?? []);
       setActiveProvider(data.active_provider || null);
     } catch {
@@ -112,18 +115,24 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const runHealthCheck = useCallback(async () => {
     const started = performance.now();
+    const wasOffline = connectionRef.current === "offline";
     try {
       const data = await apiJson<HealthResponse>("/api/health");
+      const nextConnection: Connection = data.status === "healthy" ? "online" : "offline";
+      connectionRef.current = nextConnection;
       setBackend({
-        connection: data.status === "healthy" ? "online" : "offline",
+        connection: nextConnection,
         service: data.service,
         latency: Math.round(performance.now() - started),
         error: data.status === "healthy" ? null : `Backend reported status "${data.status}".`,
         lastChecked: Date.now(),
       });
-      void refreshRepositories();
-      void refreshProviders();
+      if (nextConnection === "online") {
+        if (!hasRepositories.current || wasOffline) void refreshRepositories();
+        if (!hasProviders.current || wasOffline) void refreshProviders();
+      }
     } catch (error) {
+      connectionRef.current = "offline";
       setBackend({
         connection: "offline",
         service: null,

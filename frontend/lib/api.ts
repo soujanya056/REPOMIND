@@ -1,7 +1,11 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
-export const BACKEND_START_COMMAND =
-  "cd backend; .\\venv\\Scripts\\Activate.ps1; uvicorn app.main:app --reload --port 8000";
+export const IS_LOCAL_BACKEND = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(API_URL);
+
+export function apiPathUrl(path: string): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${API_URL}${normalizedPath}`;
+}
 
 /** Turn FastAPI's `detail` (a string, or a list of validation errors) into one message. */
 function readDetail(body: unknown): string | null {
@@ -23,7 +27,7 @@ function readDetail(body: unknown): string | null {
 export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+    response = await fetch(apiPathUrl(path), { cache: "no-store", ...init });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error;
     throw new Error(`Could not reach the backend at ${API_URL}. Check that it is running.`);

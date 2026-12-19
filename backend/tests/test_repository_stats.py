@@ -251,6 +251,18 @@ class TestRepositoryAPI:
         listed = client.get("/api/repositories").json()[0]
         assert (listed["files_supported"], listed["files_parsed"]) == (1, 0)
 
+    def test_reimport_with_different_url_casing_updates_existing_repo(self, db, client, monkeypatch):
+        def fake_clone(canonical_url, branch, target_dir):
+            _write(target_dir, {"app.py": "print('hi')\n"})
+            return "main"
+
+        monkeypatch.setattr(repository_service, "clone_github_repository", fake_clone)
+        r1 = client.post("/api/repositories/import", json={"github_url": "https://github.com/Acme/Widgets"})
+        r2 = client.post("/api/repositories/import", json={"github_url": "https://github.com/acme/widgets"})
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert r1.json()["repository"]["id"] == r2.json()["repository"]["id"]
+        assert db.query(Repository).count() == 1
+
 
 # ---------------------------------------------------------------------------
 # Messages for repositories that cannot be searched yet
@@ -431,3 +443,70 @@ class TestParsingWorkflow:
             code_parser.parse_repository_chunks(db, repo.id)
         assert counts_of(db, repo)["active_embedding_count"] == 2
         assert db.get(Repository, repo.id).status == "indexed"
+
+    def test_per_file_parse_exception_skips_bad_file_only(self, db, monkeypatch):
+        files = {
+            "app/bad.py": "def bad():\n    return 0\n",
+            "app/good.py": "def good():\n    return 1\n",
+        }
+        repo = import_files(db, files)
+        clone_of(monkeypatch, files)
+        real_parse = code_parser.parse_code_content
+
+        def flaky_parse(content, lang, file_path=""):
+            if file_path == "app/bad.py":
+                raise RuntimeError("unexpected parser crash")
+            return real_parse(content, lang, file_path)
+
+        monkeypatch.setattr(code_parser, "parse_code_content", flaky_parse)
+        result = code_parser.parse_repository_chunks(db, repo.id)
+        assert result["files_parsed"] == 1
+        assert result["skipped_files"] == 1
+        assert result["chunks_created"] == 1
+
+    def test_parse_does_not_retry_permanent_404_clone_error(self, db, monkeypatch):
+        repo = import_files(db, PYTHON_FILES)
+        calls = {"n": 0}
+
+        def missing_repo(canonical_url, branch, target_dir):
+            calls["n"] += 1
+            raise HTTPException(status_code=404, detail="Repository not found")
+
+        monkeypatch.setattr(code_parser, "clone_github_repository", missing_repo)
+        with pytest.raises(HTTPException) as exc:
+            code_parser.parse_repository_chunks(db, repo.id)
+        assert exc.value.status_code == 404
+        assert calls["n"] == 1
+
+    def test_clone_timeout_and_url_length_guards(self, monkeypatch, tmp_path):
+        import subprocess
+
+        with pytest.raises(HTTPException) as exc:
+            repository_service.validate_github_url("https://github.com/" + ("a" * 260) + "/repo")
+        assert exc.value.status_code == 400
+
+        def timed_out(*args, **kwargs):
+            raise subprocess.TimeoutExpired(cmd="git", timeout=90)
+
+        monkeypatch.setattr(repository_service.subprocess, "run", timed_out)
+        with pytest.raises(HTTPException) as exc:
+            repository_service.clone_github_repository("https://github.com/acme/widgets", "main", str(tmp_path))
+        assert exc.value.status_code == 504
+
+    def test_scan_source_files_skips_overlong_paths_and_caps_count(self, monkeypatch, tmp_path):
+        (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (tmp_path / "b.py").write_text("y = 2\n", encoding="utf-8")
+        (tmp_path / "c.py").write_text("z = 3\n", encoding="utf-8")
+        monkeypatch.setattr(repository_service, "MAX_FILES_PER_REPO", 2)
+        scanned = repository_service.scan_source_files(str(tmp_path))
+        assert len(scanned) == 2
+
+        monkeypatch.setattr(repository_service, "MAX_FILES_PER_REPO", 5000)
+        long_dir = tmp_path / ("d" * 200) / ("e" * 200) / ("f" * 200) / ("g" * 200) / ("h" * 250)
+        try:
+            long_dir.mkdir(parents=True)
+            (long_dir / "too_long.py").write_text("x = 1\n", encoding="utf-8")
+            scanned = repository_service.scan_source_files(str(tmp_path))
+            assert all(len(item["file_path"]) <= 1024 for item in scanned)
+        except OSError:
+            pass  # Windows MAX_PATH may disallow creating >1024-char path without long-path support

@@ -10,6 +10,7 @@ from app.llm.base import BaseLLMProvider, LLMResponse, ProviderHealthStatus
 from app.llm.exceptions import (
     LLMAuthenticationError,
     LLMConfigurationError,
+    LLMError,
     LLMGenerationError,
     LLMProviderUnavailableError,
     LLMRateLimitError,
@@ -40,6 +41,13 @@ class OpenAIProvider(BaseLLMProvider):
     def is_configured(self) -> bool:
         return bool(self._api_key and self._api_key.strip())
 
+    def _redact(self, text: str) -> str:
+        """Remove API key from error strings before logging or returning to callers."""
+        key = (self._api_key or "").strip()
+        if key and key in text:
+            return text.replace(key, "[REDACTED]")
+        return text
+
     def _get_client(self):
         """Lazily initialize the OpenAI client."""
         if not self.is_configured:
@@ -50,10 +58,10 @@ class OpenAIProvider(BaseLLMProvider):
         if self._client is None:
             try:
                 import openai
-                self._client = openai.AsyncOpenAI(api_key=self._api_key)
+                self._client = openai.AsyncOpenAI(api_key=self._api_key, timeout=60.0)
             except Exception as e:
                 raise LLMConfigurationError(
-                    f"Failed to initialize OpenAI client: {e}",
+                    self._redact(f"Failed to initialize OpenAI client: {e}"),
                     provider=self.provider_name,
                 )
         return self._client
@@ -78,13 +86,14 @@ class OpenAIProvider(BaseLLMProvider):
 
     def _normalize_exception(self, exc: Exception) -> Exception:
         import openai
+        msg = self._redact(str(exc))
         if isinstance(exc, openai.AuthenticationError):
-            return LLMAuthenticationError(f"OpenAI authentication failed: {exc}", provider=self.provider_name)
+            return LLMAuthenticationError(f"OpenAI authentication failed: {msg}", provider=self.provider_name)
         if isinstance(exc, openai.RateLimitError):
-            return LLMRateLimitError(f"OpenAI quota or rate limit exceeded: {exc}", provider=self.provider_name)
+            return LLMRateLimitError(f"OpenAI quota or rate limit exceeded: {msg}", provider=self.provider_name)
         if isinstance(exc, (openai.APIConnectionError, openai.APITimeoutError)):
-            return LLMProviderUnavailableError(f"OpenAI connection error: {exc}", provider=self.provider_name)
-        return LLMGenerationError(f"OpenAI generation error: {exc}", provider=self.provider_name)
+            return LLMProviderUnavailableError(f"OpenAI connection error: {msg}", provider=self.provider_name)
+        return LLMGenerationError(f"OpenAI generation error: {msg}", provider=self.provider_name)
 
     async def generate(
         self,
@@ -107,7 +116,10 @@ class OpenAIProvider(BaseLLMProvider):
                 max_tokens=max_tokens,
                 stream=False,
             )
-            content = response.choices[0].message.content or ""
+            if not response.choices:
+                raise LLMGenerationError("OpenAI returned no choices.", provider=self.provider_name)
+            choice = response.choices[0]
+            content = choice.message.content or ""
             usage_dict = None
             if hasattr(response, "usage") and response.usage:
                 usage_dict = {
@@ -115,12 +127,16 @@ class OpenAIProvider(BaseLLMProvider):
                     "completion_tokens": response.usage.completion_tokens,
                     "total_tokens": response.usage.total_tokens,
                 }
+            if getattr(choice, "finish_reason", None) == "length":
+                usage_dict = dict(usage_dict or {}, truncated=True)
             return LLMResponse(
                 content=content,
                 model_provider=self.provider_name,
                 model_name=self._model_name,
                 usage=usage_dict,
             )
+        except LLMError:
+            raise
         except Exception as e:
             raise self._normalize_exception(e)
 
@@ -148,6 +164,8 @@ class OpenAIProvider(BaseLLMProvider):
             async for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
+        except LLMError:
+            raise
         except Exception as e:
             raise self._normalize_exception(e)
 
@@ -176,5 +194,5 @@ class OpenAIProvider(BaseLLMProvider):
                 model=self._model_name,
                 configured=True,
                 is_available=False,
-                error=str(e),
+                error=self._redact(str(e)),
             )

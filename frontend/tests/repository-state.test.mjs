@@ -14,6 +14,7 @@ import {
   setupNotice,
   STAGE_LABEL,
 } from "../lib/repositories.ts";
+import { apiPathUrl } from "../lib/api.ts";
 
 const repo = (overrides = {}) => ({
   id: 1,
@@ -147,5 +148,13 @@ describe("repository states", () => {
     assert.equal(resolveRepositoryId(FOUR, null), 2);
     assert.equal(resolveRepositoryId(FOUR, 3), 3);
     assert.equal(resolveRepositoryId([], null), null);
+  });
+});
+
+describe("api url normalization", () => {
+  it("prevents duplicate slashes between base URL and path", () => {
+    assert.doesNotMatch(apiPathUrl("/api/health"), /[^:]\/\//);
+    assert.doesNotMatch(apiPathUrl("api/health"), /[^:]\/\//);
+    assert.match(apiPathUrl("api/health"), /\/api\/health$/);
   });
 });

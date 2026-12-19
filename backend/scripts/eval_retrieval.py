@@ -7,9 +7,7 @@ database, using the SAME search function the API uses (search_code_chunks):
   * HitRate@k, Recall@k and MRR for the gold questions in eval/retrieval_gold.json
     (symbol-level and file-level, overall / reachable-only / per category)
   * how many useful results the configured similarity thresholds would have rejected
-  * the embedding truncation rate, measured with the actual Sentence Transformers tokenizer on the
-    exact text the embedding service produces (format_chunk_for_embedding)
-
+    because the previous Sentence Transformers tokenizer is no longer used)
 It never writes to the database and never calls an LLM.
 
 Run from the backend directory (PowerShell):
@@ -94,36 +92,21 @@ def _load_index_chunks(db, repository_id: int):
 
 
 def measure_truncation(index_chunks) -> dict:
-    """Tokenize the production embedding input with the real model tokenizer."""
-    from app.services.embedding_service import format_chunk_for_embedding, get_embedding_model
+    """
+    Sentence Transformers truncation measurement is not applicable
+    to the Gemini embedding implementation.
 
-    model = get_embedding_model()
-    tokenizer = model.tokenizer
-    max_seq = int(model.max_seq_length)
-    logging.getLogger("transformers").setLevel(logging.ERROR)
-
-    texts, headers = [], []
-    for c in index_chunks:
-        text = format_chunk_for_embedding(
-            file_path=c["file_path"], language=c["language"], symbol_name=c["symbol_name"],
-            start_line=c["start_line"], end_line=c["end_line"], content=c["content"],
-        )
-        texts.append(text)
-        headers.append(text.split("\n\n", 1)[0] + "\n\n")
-
-    def count(batch):
-        ids = tokenizer(batch, add_special_tokens=True, truncation=False, padding=False)["input_ids"]
-        return [len(x) for x in ids]
-
-    token_counts, header_counts = [], []
-    for i in range(0, len(texts), 256):
-        token_counts.extend(count(texts[i:i + 256]))
-        # header alone, without the closing special token, approximates the tokens the header consumes
-        header_counts.extend(max(0, n - 1) for n in count(headers[i:i + 256]))
-    report = core.truncation_report(index_chunks, token_counts, header_counts, max_seq)
-    report["tokenizer"] = type(tokenizer).__name__
-    report["model_max_seq_length_source"] = "SentenceTransformer.max_seq_length"
-    return report
+    Return an explicit unavailable status rather than reporting
+    misleading token counts.
+    """
+    return {
+        "available": False,
+        "reason": (
+            "Token-level truncation measurement is unavailable for "
+            "the current Gemini embedding implementation."
+        ),
+        "chunks": len(index_chunks),
+    }
 
 
 def main(argv=None) -> int:
@@ -239,7 +222,7 @@ def main(argv=None) -> int:
 
         truncation = None
         if not args.no_truncation:
-            print("Measuring embedding truncation with the model tokenizer ...")
+            print("Checking embedding truncation measurement availability ...")
             truncation = measure_truncation(index_chunks)
 
         output = {
@@ -285,18 +268,20 @@ def main(argv=None) -> int:
         print(f"\nSimilarity of correctly retrieved targets: min={s['min']} median={s['median']} max={s['max']}")
         for name, r in rejection["rejected_by_threshold"].items():
             print(f"  would be rejected by {name}={r['threshold']}: {r['rejected']} of {rejection['matched_targets']} ({r['fraction']:.0%})")
-    if truncation and truncation.get("chunks"):
-        tr = truncation
-        print(f"\nEmbedding truncation (max_seq_length={tr['max_seq_length']}, tokenizer={tr['tokenizer']})")
-        print(f"  chunks truncated: {tr['truncated_chunks']} of {tr['chunks']} ({tr['truncated_pct']}%)")
-        print(f"  chunks whose model input shows < 50% of their code: {tr['chunks_seeing_less_than_half_of_code']} "
-              f"({tr['chunks_seeing_less_than_half_of_code_pct']}%)")
-        print(f"  mean fraction of code tokens seen: {tr['mean_code_fraction_seen']:.3f}; "
-              f"header tokens (median): {tr['header_tokens_median']}")
-        print(f"  tokens per input: median={tr['tokens']['median']} p90={tr['tokens']['p90']} max={tr['tokens']['max']}")
-    print(f"\nMedian query latency: {output['latency_ms']['median']} ms")
-    print(f"Full results written to: {out_path}")
-    return 0
+    if truncation:
+        if truncation.get("available"):
+            tr = truncation
+            print(
+                f"\nEmbedding truncation "
+                f"(max_seq_length={tr['max_seq_length']}, tokenizer={tr['tokenizer']})"
+            )
+            print(
+                f"  chunks truncated: {tr['truncated_chunks']} "
+                f"of {tr['chunks']} ({tr['truncated_pct']}%)"
+            )
+        else:
+            print("\nEmbedding truncation: unavailable")
+            print(f"  Reason: {truncation['reason']}")
 
 
 if __name__ == "__main__":

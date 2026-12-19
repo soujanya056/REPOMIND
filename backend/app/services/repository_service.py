@@ -8,6 +8,7 @@ from collections import Counter
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.file import File
@@ -119,8 +120,9 @@ EXTENSION_LANGUAGE_MAP: Dict[str, str] = {
     ".zig": "zig",
 }
 
-# Maximum single file size allowed for indexing (1 MB)
+# Maximum single file size allowed for indexing (1 MB) and per-repo file cap
 MAX_FILE_SIZE_BYTES = 1024 * 1024
+MAX_FILES_PER_REPO = 5000
 
 
 def remove_readonly(func, path, exc_info):
@@ -153,6 +155,11 @@ def validate_github_url(url: str) -> Tuple[str, str, str]:
 
     owner = match.group(1)
     name = match.group(2)
+    if len(owner) > 255 or len(name) > 255:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Repository owner and name must not exceed 255 characters.",
+        )
     canonical_url = f"https://github.com/{owner}/{name}"
     return canonical_url, owner, name
 
@@ -173,25 +180,19 @@ def is_text_file(filepath: str) -> bool:
 def clone_github_repository(canonical_url: str, branch: str, target_dir: str) -> str:
     """
     Performs a shallow git clone into a target directory.
-    Attempts the requested branch first; if not found and branch is main/master,
-    falls back to the repository's default branch.
+    Attempts the requested branch first; if not found, falls back to the
+    repository's default branch.
     Returns:
         The actual branch cloned.
     """
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    clean_branch = (branch or "").strip()
 
-    # Try cloning with the specified branch
-    clone_cmd = [
-        "git",
-        "clone",
-        "--depth",
-        "1",
-        "--single-branch",
-        "--branch",
-        branch,
-        f"{canonical_url}.git",
-        target_dir,
-    ]
+    # Try cloning with the specified branch (or repository default if branch is blank)
+    clone_cmd = ["git", "clone", "--depth", "1", "--single-branch"]
+    if clean_branch:
+        clone_cmd.extend(["--branch", clean_branch])
+    clone_cmd.extend([f"{canonical_url}.git", target_dir])
 
     try:
         process = subprocess.run(
@@ -212,11 +213,10 @@ def clone_github_repository(canonical_url: str, branch: str, target_dir: str) ->
             detail=f"Failed to execute git clone: {str(exc)}",
         )
 
-    # Check for branch failure and attempt fallback if user specified standard 'main'
+    # Check for branch failure and attempt fallback to repository default branch
     if process.returncode != 0:
         stderr = process.stderr.lower()
-        if "remote branch" in stderr and "not found" in stderr:
-            # Fallback: attempt clone of default branch without --branch
+        if clean_branch and "remote branch" in stderr and "not found" in stderr:
             fallback_cmd = [
                 "git",
                 "clone",
@@ -226,19 +226,30 @@ def clone_github_repository(canonical_url: str, branch: str, target_dir: str) ->
                 f"{canonical_url}.git",
                 target_dir,
             ]
-            fb_proc = subprocess.run(
-                fallback_cmd,
-                capture_output=True,
-                text=True,
-                timeout=90,
-                env=env,
-            )
+            try:
+                fb_proc = subprocess.run(
+                    fallback_cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                    env=env,
+                )
+            except subprocess.TimeoutExpired:
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail="Git clone operation timed out after 90 seconds. Repository may be too large or network is slow.",
+                )
             if fb_proc.returncode != 0:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Branch '{branch}' does not exist in repository '{canonical_url}'.",
+                    detail=f"Branch '{clean_branch}' does not exist in repository '{canonical_url}'.",
                 )
-        elif "authentication failed" in stderr or "repository not found" in stderr or "fatal: could not read" in stderr:
+        elif (
+            "authentication failed" in stderr
+            or "repository not found" in stderr
+            or "fatal: could not read" in stderr
+            or "does not exist" in stderr
+        ):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Repository '{canonical_url}' was not found or is private. Please ensure it is a public repository.",
@@ -251,14 +262,39 @@ def clone_github_repository(canonical_url: str, branch: str, target_dir: str) ->
             )
 
     # Detect the actual checked-out branch name
-    branch_check = subprocess.run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-        cwd=target_dir,
-        capture_output=True,
-        text=True,
-    )
-    actual_branch = branch_check.stdout.strip() or branch
-    return actual_branch
+    detected = ""
+    try:
+        branch_check = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=target_dir,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if branch_check.returncode == 0:
+            detected = branch_check.stdout.strip()
+    except subprocess.SubprocessError:
+        detected = ""
+    if detected and detected != "HEAD":
+        return detected
+    return clean_branch or "main"
+
+
+def resolve_inside_repo(repo_dir: str, path: str) -> Optional[str]:
+    """
+    Return the fully resolved absolute path of `path` if it stays inside `repo_dir`, else None.
+
+    Symlinks (and Windows junctions) are resolved first, so a link that points outside the
+    cloned repository is rejected. Invalid paths and OS errors also return None.
+    """
+    try:
+        root = os.path.realpath(repo_dir)
+        resolved = os.path.realpath(path)
+        if os.path.commonpath([root, resolved]) != root or resolved == root:
+            return None
+        return resolved
+    except (OSError, ValueError):
+        return None
 
 
 def scan_source_files(repo_dir: str) -> List[Dict]:
@@ -270,9 +306,11 @@ def scan_source_files(repo_dir: str) -> List[Dict]:
 
     for root, dirs, files in os.walk(repo_dir):
         # Exclude unwanted directories in-place
+        # Symlinked directories are never followed or scanned.
         dirs[:] = [
             d for d in dirs
             if d.lower() not in IGNORED_DIRECTORIES and not d.startswith(".")
+            and not os.path.islink(os.path.join(root, d))
         ]
 
         for file_name in files:
@@ -289,6 +327,11 @@ def scan_source_files(repo_dir: str) -> List[Dict]:
                 continue
 
             full_path = os.path.join(root, file_name)
+
+            # Security: never read symlinks, and never read anything that resolves outside the repo
+            # (a malicious repository could link to server files such as .env).
+            if os.path.islink(full_path) or resolve_inside_repo(repo_dir, full_path) is None:
+                continue
 
             try:
                 file_size = os.path.getsize(full_path)
@@ -314,6 +357,8 @@ def scan_source_files(repo_dir: str) -> List[Dict]:
                     language = "plaintext"
 
             rel_path = os.path.relpath(full_path, repo_dir).replace("\\", "/")
+            if len(rel_path) > 1024:
+                continue
 
             scanned_files.append(
                 {
@@ -322,6 +367,9 @@ def scan_source_files(repo_dir: str) -> List[Dict]:
                     "file_size": file_size,
                 }
             )
+            if len(scanned_files) >= MAX_FILES_PER_REPO:
+                dirs[:] = []
+                break
 
     return scanned_files
 
@@ -344,56 +392,62 @@ def import_repository(
     try:
         actual_branch = clone_github_repository(
             canonical_url=canonical_url,
-            branch=branch.strip() or "main",
+            branch=(branch or "main").strip() or "main",
             target_dir=temp_dir,
         )
 
         scanned_files = scan_source_files(temp_dir)
 
-        # Check for existing repository record (handle re-imports safely)
+        # Check for existing repository record case-insensitively (handle re-imports safely)
         existing_repo = (
             db.query(Repository)
-            .filter(Repository.github_url == canonical_url)
+            .filter(func.lower(Repository.github_url) == canonical_url.lower())
+            .order_by(Repository.id.asc())
             .first()
         )
 
-        if existing_repo:
-            repo = existing_repo
-            repo.name = name
-            repo.owner = owner
-            repo.default_branch = actual_branch
-            repo.status = "completed"
+        try:
+            if existing_repo:
+                repo = existing_repo
+                repo.name = name
+                repo.owner = owner
+                repo.github_url = canonical_url
+                repo.default_branch = actual_branch
+                repo.status = "completed"
 
-            # Clean out previous files for this repository to avoid duplicates on re-import
-            db.query(File).filter(File.repository_id == repo.id).delete()
-            db.flush()
-        else:
-            repo = Repository(
-                name=name,
-                github_url=canonical_url,
-                owner=owner,
-                default_branch=actual_branch,
-                status="completed",
-            )
-            db.add(repo)
-            db.flush()
+                # Clean out previous files for this repository to avoid duplicates on re-import
+                db.query(File).filter(File.repository_id == repo.id).delete()
+                db.flush()
+            else:
+                repo = Repository(
+                    name=name,
+                    github_url=canonical_url,
+                    owner=owner,
+                    default_branch=actual_branch,
+                    status="completed",
+                )
+                db.add(repo)
+                db.flush()
 
-        # Bulk insert File records
-        file_entities = [
-            File(
-                repository_id=repo.id,
-                file_path=item["file_path"],
-                language=item["language"],
-                file_size=item["file_size"],
-            )
-            for item in scanned_files
-        ]
+            # Bulk insert File records
+            file_entities = [
+                File(
+                    repository_id=repo.id,
+                    file_path=item["file_path"],
+                    language=item["language"],
+                    file_size=item["file_size"],
+                )
+                for item in scanned_files
+            ]
 
-        if file_entities:
-            db.bulk_save_objects(file_entities)
+            if file_entities:
+                db.bulk_save_objects(file_entities)
 
-        db.commit()
-        db.refresh(repo)
+            db.commit()
+            db.refresh(repo)
+        except Exception:
+            db.rollback()
+            raise
 
         # Calculate language summary
         languages_count = dict(

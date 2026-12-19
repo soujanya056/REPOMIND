@@ -233,28 +233,41 @@ class TestScript:
 
     def test_check_gold_cli_fails_on_bad_gold(self, tmp_path, capsys):
         bad = tmp_path / "bad.json"
-        bad.write_text(json.dumps({"questions": [{"id": "Q1", "category": "c", "question": "q",
-                                                  "targets": [{"file": "backend/app/nope.py"}]}]}))
+        bad.write_text(json.dumps({
+            "questions": [{
+                "id": "Q1",
+                "category": "c",
+                "question": "q",
+                "targets": [{"file": "backend/app/nope.py"}]
+            }]
+        }))
         assert eval_retrieval.main(["--check-gold", "--gold", str(bad)]) == 1
         assert "file not found" in capsys.readouterr().out
 
-    def test_measure_truncation_uses_production_formatter_and_model_tokenizer(self):
-        pytest.importorskip("fastapi")  # embedding_service imports the web stack
-        from types import SimpleNamespace
-
-        def fake_tokenizer(batch, add_special_tokens=True, truncation=False, padding=False):
-            return {"input_ids": [list(range(len(t.split()) + 2)) for t in batch]}
-
-        fake_model = SimpleNamespace(tokenizer=fake_tokenizer, max_seq_length=40)
+    def test_measure_truncation_reports_unavailable_for_gemini(self):
         index = [
-            {"chunk_id": 1, "file_path": "a.py", "language": "python", "symbol_name": "short",
-             "start_line": 1, "end_line": 2, "content": "x = 1"},
-            {"chunk_id": 2, "file_path": "b.py", "language": "python", "symbol_name": "long_fn",
-             "start_line": 1, "end_line": 90, "content": " ".join(f"tok{i}" for i in range(200))},
+            {
+                "chunk_id": 1,
+                "file_path": "a.py",
+                "language": "python",
+                "symbol_name": "short",
+                "start_line": 1,
+                "end_line": 2,
+                "content": "x = 1",
+            },
+            {
+                "chunk_id": 2,
+                "file_path": "b.py",
+                "language": "python",
+                "symbol_name": "long_fn",
+                "start_line": 1,
+                "end_line": 90,
+                "content": "long code",
+            },
         ]
-        with patch("app.services.embedding_service.get_embedding_model", return_value=fake_model):
-            rep = eval_retrieval.measure_truncation(index)
-        assert rep["chunks"] == 2 and rep["max_seq_length"] == 40
-        assert rep["truncated_chunks"] == 1
-        assert rep["worst_chunks"][0]["chunk_id"] == 2
-        assert rep["header_tokens_median"] > 0  # the structured header is counted as consumed budget
+
+        rep = eval_retrieval.measure_truncation(index)
+
+        assert rep["available"] is False
+        assert rep["chunks"] == 2
+        assert "Gemini" in rep["reason"]

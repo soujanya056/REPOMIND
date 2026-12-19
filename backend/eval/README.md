@@ -9,8 +9,9 @@ later change (chunking, embedding input, hybrid search, reranking) can be compar
 
 Metrics: HitRate@k, Recall@k (fraction of expected targets found in the top k), MRR, at symbol level
 (strict) and file level (lenient); reachable-only views (targets that exist as indexed chunks);
-threshold-rejection analysis; embedding truncation rate measured with the real SentenceTransformer
-tokenizer on the production embedding input (`format_chunk_for_embedding`).
+threshold-rejection analysis; embedding truncation measurement is marked unavailable for the active
+Gemini `gemini-embedding-001` (384-d) pipeline, where `format_chunk_for_embedding` caps code input at
+`MAX_CODE_CHARS = 2000`.
 
 ## Prerequisite
 The RepoMind repository itself must be imported, parsed and embedded in your database

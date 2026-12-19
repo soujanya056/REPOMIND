@@ -96,8 +96,8 @@ class RepositoryChunksResponse(BaseModel):
 class EmbedRepositoryRequest(BaseModel):
     model_name: Optional[str] = Field(
         None,
-        description="Embedding model name. Defaults to server-configured all-MiniLM-L6-v2",
-        examples=["all-MiniLM-L6-v2"],
+        description="Embedding model name. Defaults to server-configured gemini-embedding-001",
+        examples=["gemini-embedding-001"],
     )
 
 

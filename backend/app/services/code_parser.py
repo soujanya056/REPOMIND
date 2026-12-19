@@ -19,7 +19,11 @@ from sqlalchemy.orm import Session
 from app.models.code_chunk import CodeChunk
 from app.models.file import File
 from app.models.repository import Repository
-from app.services.repository_service import clone_github_repository, remove_readonly
+from app.services.repository_service import (
+    clone_github_repository,
+    remove_readonly,
+    resolve_inside_repo,
+)
 
 # ---------------------------------------------------------------------------
 # Tree-sitter parser initialization (module-level, initialized once)
@@ -177,10 +181,11 @@ def _extract_python(root, code_bytes: bytes) -> List[Dict[str, Any]]:
         elif child.type == "decorated_definition":
             inner = child.child_by_field_name("definition")
             if inner:
-                sname = _get_name(inner, code_bytes) or "decorated_definition"
-                _add_chunk(chunks, sname, child, code_bytes)
                 if inner.type == "class_definition":
                     handle_class(inner, outer_span=child)
+                else:
+                    sname = _get_name(inner, code_bytes) or "decorated_definition"
+                    _add_chunk(chunks, sname, child, code_bytes)
 
         elif child.type == "class_definition":
             handle_class(child)
@@ -400,13 +405,15 @@ def parse_repository_chunks(db: Session, repository_id: int) -> Dict[str, Any]:
                 branch=repo.default_branch,
                 target_dir=temp_dir,
             )
-        except HTTPException:
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_400_BAD_REQUEST:
+                raise
             # If branch no longer matches remote, attempt without branch flag
             shutil.rmtree(temp_dir, onerror=remove_readonly)
             temp_dir = tempfile.mkdtemp(prefix="repomind_parse_")
             clone_github_repository(
                 canonical_url=repo.github_url,
-                branch="",  # triggers fallback inside clone_github_repository
+                branch="",
                 target_dir=temp_dir,
             )
 
@@ -425,19 +432,25 @@ def parse_repository_chunks(db: Session, repository_id: int) -> Dict[str, Any]:
                 continue
 
             abs_path = os.path.join(temp_dir, file_record.file_path.replace("/", os.sep))
-            if not os.path.isfile(abs_path):
-                # File recorded in DB but not in this clone (branch mismatch etc.)
+            # Security: resolve symlinks and refuse anything outside the cloned repository.
+            safe_path = None if os.path.islink(abs_path) else resolve_inside_repo(temp_dir, abs_path)
+            if safe_path is None or not os.path.isfile(safe_path):
+                # Missing from this clone (branch mismatch etc.), a symlink, or escaping the repo
                 skipped_files += 1
                 continue
 
             try:
-                with open(abs_path, "r", encoding="utf-8", errors="replace") as fh:
+                with open(safe_path, "r", encoding="utf-8", errors="replace") as fh:
                     content = fh.read()
             except Exception:
                 skipped_files += 1
                 continue
 
-            extracted = parse_code_content(content, lang, file_record.file_path)
+            try:
+                extracted = parse_code_content(content, lang, file_record.file_path)
+            except Exception:
+                skipped_files += 1
+                continue
             if not extracted:
                 skipped_files += 1
                 continue
@@ -457,25 +470,29 @@ def parse_repository_chunks(db: Session, repository_id: int) -> Dict[str, Any]:
                     )
                 )
 
-        # ---- Safe deduplication: delete existing chunks for processed files --
-        if file_ids_processed:
-            (
-                db.query(CodeChunk)
-                .filter(CodeChunk.file_id.in_(file_ids_processed))
-                .delete(synchronize_session=False)
-            )
-            db.flush()
+        try:
+            # ---- Safe deduplication: delete existing chunks for processed files --
+            if file_ids_processed:
+                (
+                    db.query(CodeChunk)
+                    .filter(CodeChunk.file_id.in_(file_ids_processed))
+                    .delete(synchronize_session=False)
+                )
+                db.flush()
 
-        # ---- Persist new chunks ----------------------------------------------
-        if all_new_chunks:
-            db.bulk_save_objects(all_new_chunks)
+            # ---- Persist new chunks ----------------------------------------------
+            if all_new_chunks:
+                db.bulk_save_objects(all_new_chunks)
 
-        # Replaced chunks lose their embeddings (database cascade), so a status
-        # of "indexed" from an earlier embedding run no longer holds.
-        if file_ids_processed:
-            repo.status = "completed"
+            # Replaced chunks lose their embeddings (database cascade), so a status
+            # of "indexed" from an earlier embedding run no longer holds.
+            if file_ids_processed:
+                repo.status = "completed"
 
-        db.commit()
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
     finally:
         if os.path.exists(temp_dir):

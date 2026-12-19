@@ -453,7 +453,7 @@
         {
           "file": "backend/app/services/embedding_service.py",
           "symbols": [
-            "get_embedding_model"
+            "generate_embeddings"
           ]
         },
         {

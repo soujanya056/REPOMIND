@@ -241,7 +241,7 @@ def get_repository_chunks(
     summary="Generate vector embeddings for code chunks",
     description=(
         "Encodes all CodeChunks belonging to the repository into 384-dimensional dense vectors "
-        "using Sentence Transformers (all-MiniLM-L6-v2) and stores them in PostgreSQL pgvector. "
+        "using Gemini Embeddings (gemini-embedding-001) and stores them in PostgreSQL pgvector. "
         "Idempotent: replaces previous embeddings for the specified model without duplicates."
     ),
 )
@@ -397,6 +397,12 @@ async def chat_repository_endpoint(
     )
 
     if request.stream:
+        repo = db.query(Repository).filter(Repository.id == repo_id).first()
+        if not repo:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Repository with ID {repo_id} not found.",
+            )
         return StreamingResponse(
             stream_repository_chat(
                 db=db,

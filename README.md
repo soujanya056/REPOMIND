@@ -34,10 +34,10 @@ flowchart TD
         Volume[("Persistent Storage (repomind_data)")]
     end
 
-    subgraph FuturePipeline ["Upcoming AI Pipeline (Phases 2-4)"]
+    subgraph AI ["AI & Vector Pipeline"]
         Ingestion["GitHub Repo Ingestion"]
         Parser["Tree-sitter AST Chunking"]
-        Embedder["Sentence Transformers"]
+        Embedder["Gemini Embeddings\n(gemini-embedding-001, 384-d)"]
         RAG["RAG Query Engine"]
     end
 
@@ -284,7 +284,7 @@ RepoMind's semantic code search pipeline executes real-time semantic retrieval o
 
 ```mermaid
 flowchart LR
-    A["User Natural Language Query\n('encrypt files with AES')"] --> B["Sentence Transformers\nall-MiniLM-L6-v2 (384-d)\nL2 Normalized Vector"]
+    A["User Natural Language Query\n('encrypt files with AES')"] --> B["Gemini Embeddings\ngemini-embedding-001 (384-d)\nL2 Normalized Vector"]
     B --> C["PostgreSQL 16 + pgvector\nCosine Distance Operator <=>\nJOIN CodeChunk & File"]
     C --> D["Similarity Filter & Rank\nsimilarity = 1.0 - distance\nsimilarity >= threshold (0.20)"]
     D --> E["Ranked Result List\nSymbol, File Path, Lines,\nScore & Full Code Chunk"]
@@ -485,7 +485,7 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8000/api/llm/health" | Conv
   - [x] AST symbol chunking (functions, classes, methods, top-level blocks)
   - [x] Deduplication and safe idempotency during re-parsing
 - [x] **Phase 5: Dense Vector Embeddings & pgvector Storage**
-  - [x] Sentence Transformers embedding pipeline (`all-MiniLM-L6-v2`, 384 dimensions)
+  - [x] Gemini embedding pipeline (`gemini-embedding-001`, 384 dimensions, `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`)
   - [x] pgvector storage with uniqueness constraints (`chunk_id`, `model_name`)
   - [x] Batch vector generation and re-embedding support
 - [x] **Phase 6: Semantic Code Search**

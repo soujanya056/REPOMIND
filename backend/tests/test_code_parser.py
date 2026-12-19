@@ -129,6 +129,18 @@ class Config:
         names = chunk_names(chunks)
         assert "Config.value" in names
 
+    def test_decorated_class_is_not_duplicated(self):
+        code = """\
+@dataclass
+class Item:
+    def label(self):
+        return "x"
+"""
+        chunks = parse_code_content(code, "python")
+        names = chunk_names(chunks)
+        assert names.count("Item") == 1
+        assert names.count("Item.label") == 1
+
     def test_async_function_treated_as_function(self):
         code = """\
 async def fetch_data(url: str) -> dict:

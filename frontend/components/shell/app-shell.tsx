@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/feedback";
-import { API_URL, BACKEND_START_COMMAND } from "@/lib/api";
+import { API_URL, IS_LOCAL_BACKEND } from "@/lib/api";
 import { updatePreferences, usePreferences } from "@/lib/preferences";
 import { useWorkspace } from "@/providers/workspace-provider";
 import { Sidebar } from "./sidebar";
@@ -25,11 +25,11 @@ function OfflineNotice() {
         }
       >
         <p>
-          {backend.error} Expected it at <span className="font-mono">{API_URL}</span>. To start it:
+          {backend.error} Expected backend endpoint: <span className="font-mono">{API_URL}</span>.{" "}
+          {IS_LOCAL_BACKEND
+            ? "Please verify that your local backend server is running and retry."
+            : "Hosted backend instances may take up to a minute to wake from idle. Please retry in a few seconds."}
         </p>
-        <code className="mt-2 block overflow-x-auto whitespace-nowrap rounded-md border border-warn-line bg-surface px-2 py-1.5 font-mono text-xs">
-          {BACKEND_START_COMMAND}
-        </code>
       </Alert>
     </div>
   );
